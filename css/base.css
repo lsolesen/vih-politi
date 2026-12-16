@@ -1,0 +1,63 @@
+/* css/base.css — Politi Test Lab (Mørkeblåt politi-inspireret tema) */
+:root {
+  --bg-page: #edf2f8;
+  --bg-surface: #ffffff;
+  --bg-subtle: #e9eff7;
+  --text-primary: #0b1c36;
+  --text-secondary: #3b506b;
+  --text-muted: #647892;
+  --border-color: #cfdbe9;
+  --border-strong: #aabdd4;
+
+  --accent-primary: #0f2b5c;
+  --accent-primary-hover: #091d42;
+  --accent-primary-soft: #e3ecf9;
+  --accent-secondary: #1d4ed8;
+  --accent-secondary-soft: #e7effe;
+  --politi-navy: #0b1c36;
+  --politi-gold: #eab308;
+
+  --ok-bg: #dcfce7;
+  --ok-text: #166534;
+  --warn-bg: #fef3c7;
+  --warn-text: #92400e;
+  --err-bg: #fee2e2;
+  --err-text: #991b1b;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-sm: 0 1px 3px rgba(11, 28, 54, 0.07);
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0;
+  font-family: var(--font-sans); font-size: 13.5px; line-height: 1.48;
+  color: var(--text-primary); background: var(--bg-page);
+}
+button, input, select, textarea { font-family: inherit; }
+h1, h2, h3, h4, p { margin-top: 0; }
+code, .mono { font-family: var(--font-mono); font-size: 0.92em; }
+
+.mt-4 { margin-top: 4px; }
+.mt-8 { margin-top: 8px; }
+.mt-12 { margin-top: 12px; }
+.mt-16 { margin-top: 16px; }
+.mb-8 { margin-bottom: 8px; }
+.mb-12 { margin-bottom: 12px; }
+.mb-16 { margin-bottom: 16px; }
+.no-margin { margin: 0; }
+.hidden { display: none !important; }
+
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
