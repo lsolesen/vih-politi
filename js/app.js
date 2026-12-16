@@ -26,8 +26,8 @@ import {
   mergeRemoteLabSettingsIntoLocal,
   syncTeamPlannedRoundsForAllTags,
   uid
-} from "./storage.js?v=3";
-import { installGlobalFocusGuard } from "./focus-guard.js?v=3";
+} from "./storage.js?v=12";
+import { installGlobalFocusGuard } from "./focus-guard.js?v=12";
 import {
   loadCloudConfig,
   saveCloudConfig,
@@ -45,23 +45,23 @@ import {
   unmarkAthleteDeleted,
   signInWithGoogle,
   signOutFromGoogle
-} from "./cloud-sync.js?v=3";
+} from "./cloud-sync.js?v=12";
 import {
   isIpadHelperMode,
   initIpadHelperMode,
   openHostIpadQrModal,
   cleanupExpiredLiveCaptures,
   buildFirestoreSecurityRulesSnippet
-} from "./ipad-helper.js?v=3";
-import { DEFAULT_POLITI_CONFIG, formatSecondsToMmSs, parseMmSsToSeconds } from "./politi-grading.js?v=3";
-import { renderDataView } from "./views/data-view.js?v=3";
-import { renderProfileView } from "./views/profile-view.js?v=3";
-import { renderOverviewReportView } from "./views/overview-report-view.js?v=3";
-import { renderTeamsFloorView, openTeamsMergeForTeam, openTeamImportDrawer } from "./views/teams-floor-view.js?v=3";
-import { mergeAthletesInState } from "./roster-importer.js?v=3";
-import { renderLabAnalyticsView } from "./views/lab-analytics-view.js?v=3";
-import { renderTestsHubView, setTestsHubActiveTeam } from "./views/tests-hub-view.js?v=3";
-import { renderUsersView, setUsersViewTeamFilter, clearUsersFromTeamsFlag } from "./views/users-view.js?v=3";
+} from "./ipad-helper.js?v=12";
+import { DEFAULT_POLITI_CONFIG, formatSecondsToMmSs, parseMmSsToSeconds } from "./politi-grading.js?v=12";
+import { renderDataView } from "./views/data-view.js?v=12";
+import { renderProfileView } from "./views/profile-view.js?v=12";
+import { renderOverviewReportView } from "./views/overview-report-view.js?v=12";
+import { renderTeamsFloorView, openTeamsMergeForTeam, openTeamImportDrawer } from "./views/teams-floor-view.js?v=12";
+import { mergeAthletesInState } from "./roster-importer.js?v=12";
+import { renderLabAnalyticsView } from "./views/lab-analytics-view.js?v=12";
+import { renderTestsHubView, setTestsHubActiveTeam } from "./views/tests-hub-view.js?v=12";
+import { renderUsersView, setUsersViewTeamFilter, clearUsersFromTeamsFlag } from "./views/users-view.js?v=12";
 
 function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -70,7 +70,7 @@ function esc(s) {
 const NAV_PERSIST_KEY = "politi_test_lab_active_nav_v1";
 const RECENT_ATHLETES_KEY = "politi_test_lab_recent_athletes_v1";
 const APP_UPDATED_FLAG_KEY = "politi_test_lab_app_updated_flag";
-const CURRENT_APP_VERSION = "v3";
+const CURRENT_APP_VERSION = "v12";
 
 function readRecentViewedMap() {
   try { return JSON.parse(localStorage.getItem(RECENT_ATHLETES_KEY) || "{}"); } catch { return {}; }
@@ -95,13 +95,37 @@ let state = loadState();
 let activeHubPage = savedNav ? (savedNav.hub ?? null) : null;
 let activeSubTab = savedNav ? (savedNav.sub || "data") : "data";
 let editingAthleteId = null;
+let isHandlingPopState = false;
+
+function currentNavSnap() {
+  return {
+    hub: activeHubPage,
+    sub: activeSubTab,
+    athId: state.activeAthleteId,
+    tstId: state.activeTestId
+  };
+}
+
+function sameNavSnap(a, b) {
+  if (!a || !b) return false;
+  return a.hub === b.hub && a.sub === b.sub && a.athId === b.athId && a.tstId === b.tstId;
+}
 
 function navigateTo({ hub = activeHubPage, sub = activeSubTab, athId = state.activeAthleteId, tstId = state.activeTestId } = {}) {
+  const prev = currentNavSnap();
+  const next = { hub, sub, athId, tstId };
+  if (sameNavSnap(prev, next)) {
+    renderApp();
+    return;
+  }
   activeHubPage = hub;
   activeSubTab = sub;
   writePersistedNav(activeHubPage, activeSubTab);
   if (athId !== undefined) { state.activeAthleteId = athId; if (athId) touchRecentViewedAthlete(athId); }
   if (tstId !== undefined) state.activeTestId = tstId;
+  if (!isHandlingPopState && typeof history !== "undefined" && !isIpadHelperMode()) {
+    try { history.pushState(next, ""); } catch {}
+  }
   renderApp();
 }
 
@@ -514,6 +538,15 @@ function refreshSettingsUi() {
   document.getElementById("cloudAllowedEmailsInput").value = cfg.allowedEmails || "";
   document.getElementById("cloudFirebaseConfigInput").value = cfg.firebaseConfigRaw || "";
   document.getElementById("cloudAuthBox").classList.toggle("hidden", !cfg.requireGoogleAuth);
+  const heroEl = document.getElementById("cloudVisualHero");
+  if (heroEl) {
+    const cls = cs.status === "online" ? "is-online"
+      : cs.status === "syncing" || cs.status === "auth_required" ? "is-syncing"
+      : cs.status === "offline" ? "is-offline"
+      : cs.status === "error" ? "is-error"
+      : "is-local";
+    heroEl.className = `cloud-hero-card mb-12 ${cls}`;
+  }
   document.getElementById("cloudHeroHeadline").textContent = cs.message || "Kun lokal lagring";
   document.getElementById("cloudTelePingVal").textContent = cs.telemetry?.pingMs ? `${cs.telemetry.pingMs} ms` : "–";
   document.getElementById("cloudTeleDocsVal").textContent = cs.telemetry?.remoteAthleteCount ?? "–";
@@ -701,13 +734,73 @@ async function bootCloud() {
 
   document.querySelectorAll("#subNavBar .sub-nav-btn").forEach((b) => { b.onclick = () => navigateTo({ hub: null, sub: b.dataset.subtab }); });
 
-  if ("serviceWorker" in navigator && location.protocol !== "file:") {
-    navigator.serviceWorker.register("./sw.js?v=3", { updateViaCache: "none" }).catch(() => {});
+  // Browser Tilbage-knap (Back/Forward) & Escape til at lukke modaler
+  try { history.replaceState(currentNavSnap(), ""); } catch {}
+  window.addEventListener("popstate", (e) => {
+    const openModal = document.querySelector(".modal-backdrop:not(.hidden)");
+    if (openModal) {
+      openModal.classList.add("hidden");
+    }
+    if (e.state && typeof e.state === "object") {
+      isHandlingPopState = true;
+      activeHubPage = e.state.hub ?? null;
+      activeSubTab = e.state.sub || "data";
+      writePersistedNav(activeHubPage, activeSubTab);
+      if (e.state.athId !== undefined) state.activeAthleteId = e.state.athId;
+      if (e.state.tstId !== undefined) state.activeTestId = e.state.tstId;
+      saveState(state, { metaOnly: true });
+      renderApp();
+      isHandlingPopState = false;
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      const openModal = document.querySelector(".modal-backdrop:not(.hidden)");
+      if (openModal) openModal.classList.add("hidden");
+    }
+  });
+
+  // På localhost / 127.0.0.1: afregistrér Service Worker automatisk så reload aldrig mister CSS eller viser gammel cache!
+  const isLocalDevHost = /^(localhost|127\.0\.0\.1|0\.0\.0\.0)$/i.test(location.hostname);
+  if ("serviceWorker" in navigator) {
+    if (isLocalDevHost || location.protocol === "file:") {
+      navigator.serviceWorker.getRegistrations().then((regs) => {
+        regs.forEach((r) => r.unregister().catch(() => {}));
+      }).catch(() => {});
+      if ("caches" in window) {
+        caches.keys().then((keys) => {
+          keys.filter((k) => k.startsWith("politi-test-lab-")).forEach((k) => caches.delete(k).catch(() => {}));
+        }).catch(() => {});
+      }
+    } else {
+      navigator.serviceWorker.register("./sw.js?v=12", { updateViaCache: "none" }).catch(() => {});
+    }
+  }
+
+  const manualUpdBtn = document.getElementById("manualCheckAppUpdateBtn");
+  if (manualUpdBtn) {
+    manualUpdBtn.onclick = async () => {
+      manualUpdBtn.disabled = true;
+      manualUpdBtn.textContent = "⏳ Opdaterer...";
+      try {
+        if ("serviceWorker" in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map((r) => r.unregister().catch(() => {})));
+        }
+        if ("caches" in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.filter((k) => k.startsWith("politi-test-lab-")).map((k) => caches.delete(k).catch(() => {})));
+        }
+      } catch {}
+      window.location.reload();
+    };
   }
 
   onCloudStatusChange((snap) => {
     const dot = document.getElementById("cloudStatusDot");
     if (dot) dot.className = `cloud-status-dot ${snap.status === "online" ? "online" : snap.status === "error" ? "error" : snap.status === "offline" || snap.status === "syncing" ? "syncing" : ""}`.trim();
+    const modalEl = document.getElementById("cloudSettingsModal");
+    if (modalEl && !modalEl.classList.contains("hidden")) refreshSettingsUi();
   });
 
   renderApp();

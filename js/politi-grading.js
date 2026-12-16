@@ -588,6 +588,8 @@ export function evaluatePolitiSession(session, sex = "Mand", labSettings = null)
     completedCount: completedGraded.length + (warmupStatus ? 1 : 0),
     completedGradedCount: completedGraded.length,
     totalCount: 6,
+    allFiveGradedDone: allFiveDone,
+    isComplete: Boolean(warmupStatus && allFiveDone),
     gradeSum: completedGraded.length ? sum : null,
     gradeAvg: avg,
     overallStatus,

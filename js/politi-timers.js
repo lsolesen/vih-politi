@@ -1,4 +1,4 @@
-// js/politi-timers.js — Integreret Stopur til 8-talsløb, Multi-løber Heat-stopur til 2400 m & Øvelsesguide m. YouTube-video
+// js/politi-timers.js — Fuldskærms 2400 m Heat-Tidtagning (offline- & reload-sikker), Lynhurtigt 8-talsløb Stopur (pointerdown) & Øvelsesguide
 import {
   POLITI_EXERCISES,
   getEffectivePolitiConfig,
@@ -8,7 +8,10 @@ import {
   gradeCssClass,
   formatSecondsToMmSs,
   normalizeSex
-} from "./politi-grading.js?v=3";
+} from "./politi-grading.js?v=12";
+
+const HEAT_STORAGE_KEY = "politi_test_lab_active_heat_v1";
+const AGILITY_SW_KEY = "politi_test_lab_active_agility_sw_v1";
 
 function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -69,7 +72,6 @@ export function renderExerciseGuideHtml(exId, sex = "Mand", labSettings = null) 
       </table>
     `;
   } else if (ex.id === "bench") {
-    const bm = cfg.bench.Mand, bk = cfg.bench.Kvinde;
     tableHtml = `
       <table class="data-table" style="font-size:11.5px;">
         <thead><tr><th>Karakter</th><th>♂ 8–9 reps / 10–12 reps</th><th>♀ 8–9 reps / 10–12 reps</th></tr></thead>
@@ -121,13 +123,32 @@ export function renderExerciseGuideHtml(exId, sex = "Mand", labSettings = null) 
   `;
 }
 
-// ==================== 1. INTEGRERET 8-TALSLØB STOPUR (MODAL PR. DELTAGER) ====================
+// ==================== 1. LYNHURTIGT 8-TALSLØB STOPUR (ZERO-LAG POINTERDOWN + RELOAD-SIKKER) ====================
 export function openAgilityStopwatchModal({ athleteName, sex = "Mand", labSettings = null, existingTrials = ["", ""], onSaveTrial }) {
   const cfg = getEffectivePolitiConfig(labSettings);
   let running = false;
-  let startPerf = 0;
-  let elapsedMs = 0;
+  let startedAtEpoch = 0;
+  let accumulatedMs = 0;
   let rafId = null;
+
+  // Gendan evt. afbrudt stopur for samme deltager (hvis skærmen reloadede midt i forsøget)
+  try {
+    const saved = JSON.parse(localStorage.getItem(AGILITY_SW_KEY) || "null");
+    if (saved && saved.athleteName === athleteName && (Date.now() - (saved.savedAt || 0) < 30 * 60 * 1000)) {
+      running = Boolean(saved.running);
+      startedAtEpoch = Number(saved.startedAtEpoch) || 0;
+      accumulatedMs = Number(saved.accumulatedMs) || 0;
+    }
+  } catch {}
+
+  const persistSw = () => {
+    try {
+      if (!running && accumulatedMs === 0) localStorage.removeItem(AGILITY_SW_KEY);
+      else localStorage.setItem(AGILITY_SW_KEY, JSON.stringify({ athleteName, running, startedAtEpoch, accumulatedMs, savedAt: Date.now() }));
+    } catch {}
+  };
+
+  const getElapsedMs = () => running ? (accumulatedMs + (Date.now() - startedAtEpoch)) : accumulatedMs;
 
   let backdrop = document.getElementById("politiAgilitySwBackdrop");
   if (!backdrop) {
@@ -144,17 +165,17 @@ export function openAgilityStopwatchModal({ athleteName, sex = "Mand", labSettin
   };
 
   const renderDigits = () => {
-    const sec = elapsedMs / 1000;
+    const sec = Math.max(0, getElapsedMs() / 1000);
     const dEl = backdrop.querySelector("#agSwDigits");
     const gEl = backdrop.querySelector("#agSwLiveGrade");
     if (dEl) dEl.textContent = sec.toFixed(2).replace(".", ",") + " s";
     if (gEl) {
       if (sec < 1) {
-        gEl.className = "politi-grade-badge g-none";
+        gEl.className = "politi-grade-badge politi-grade-hero g-none";
         gEl.textContent = "Klar";
       } else {
         const res = gradeAgility([sec], sex, cfg);
-        gEl.className = `politi-grade-badge ${gradeCssClass(res.grade)}`;
+        gEl.className = `politi-grade-badge politi-grade-hero ${gradeCssClass(res.grade)}`;
         gEl.textContent = `Karakter: ${formatGrade(res.grade)}`;
       }
     }
@@ -162,7 +183,6 @@ export function openAgilityStopwatchModal({ athleteName, sex = "Mand", labSettin
 
   const tick = () => {
     if (!running) return;
-    elapsedMs = performance.now() - startPerf;
     renderDigits();
     rafId = requestAnimationFrame(tick);
   };
@@ -170,10 +190,10 @@ export function openAgilityStopwatchModal({ athleteName, sex = "Mand", labSettin
   const nextEmptyIdx = existingTrials[0] === "" || existingTrials[0] === undefined ? 0 : 1;
 
   backdrop.innerHTML = `
-    <div class="modal-card" style="max-width:460px;">
+    <div class="modal-card" style="max-width:470px;">
       <div class="modal-header" style="background:#0b1c36;color:#ffffff;">
         <div>
-          <h2 style="margin:0;font-size:16px;color:#ffffff;">⏱️ 8-talsløb Stopur</h2>
+          <h2 style="margin:0;font-size:16.5px;color:#ffffff;">⏱️ 8-talsløb Stopur</h2>
           <div style="font-size:12px;color:#cbd5e1;">${esc(athleteName)} (${normalizeSex(sex)})</div>
         </div>
         <button type="button" id="agSwCloseBtn" class="btn btn-ghost btn-sm" style="color:#ffffff;">✕</button>
@@ -181,72 +201,80 @@ export function openAgilityStopwatchModal({ athleteName, sex = "Mand", labSettin
       <div class="modal-body" style="text-align:center;">
         <div class="politi-sw-display">
           <div id="agSwDigits" class="politi-sw-digits">0,00 s</div>
-          <div class="mt-8"><span id="agSwLiveGrade" class="politi-grade-badge g-none">Klar</span></div>
+          <div class="mt-10"><span id="agSwLiveGrade" class="politi-grade-badge politi-grade-hero g-none">Klar</span></div>
         </div>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;" class="mt-12 mb-12">
-          <button type="button" id="agSwToggleBtn" class="btn btn-primary" style="height:54px;font-size:17px;font-weight:900;background:#16a34a;">▶ START</button>
-          <button type="button" id="agSwResetBtn" class="btn btn-secondary" style="height:54px;font-size:15px;font-weight:800;">↺ Nulstil</button>
+        <!-- Bred Start/Stop knap + lille firkantet ↺ Nulstil knap til højre (zero-lag pointerdown!) -->
+        <div class="politi-sw-ctrl-row mt-12 mb-12">
+          <button type="button" id="agSwToggleBtn" class="btn btn-primary politi-sw-start-btn">▶ START</button>
+          <button type="button" id="agSwResetBtn" class="btn btn-secondary politi-sw-reset-sq" title="Nulstil stopur" aria-label="Nulstil stopur">↺</button>
         </div>
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;" class="mb-10">
-          <button type="button" id="agSwSave0" class="btn ${nextEmptyIdx === 0 ? "btn-primary" : "btn-secondary"} btn-sm" style="height:40px;">
+          <button type="button" id="agSwSave0" class="btn ${nextEmptyIdx === 0 ? "btn-primary" : "btn-secondary"} btn-sm" style="height:42px;">
             💾 Gem i Forsøg #1 ${existingTrials[0] ? `(${existingTrials[0]}s)` : ""}
           </button>
-          <button type="button" id="agSwSave1" class="btn ${nextEmptyIdx === 1 ? "btn-primary" : "btn-secondary"} btn-sm" style="height:40px;">
+          <button type="button" id="agSwSave1" class="btn ${nextEmptyIdx === 1 ? "btn-primary" : "btn-secondary"} btn-sm" style="height:42px;">
             💾 Gem i Forsøg #2 ${existingTrials[1] ? `(${existingTrials[1]}s)` : ""}
           </button>
         </div>
 
-        <button type="button" id="agSwFoulBtn" class="btn btn-danger btn-xs" style="width:100%;">⚠️ Kegleberøring / Ugyldigt forsøg (nulstil uden at gemme)</button>
+        <button type="button" id="agSwFoulBtn" class="btn btn-danger btn-xs" style="width:100%;">⚠️ Kegleberøring / Ugyldigt forsøg (nulstil)</button>
       </div>
     </div>
   `;
 
   const togBtn = backdrop.querySelector("#agSwToggleBtn");
   const updateTogBtn = () => {
-    togBtn.textContent = running ? "⏹ STOP" : (elapsedMs > 0 ? "▶ FORTSÆT" : "▶ START");
+    togBtn.textContent = running ? "⏹ STOP" : (accumulatedMs > 0 ? "▶ FORTSÆT" : "▶ START");
     togBtn.style.background = running ? "#dc2626" : "#16a34a";
   };
 
-  togBtn.onclick = () => {
+  // Brug pointerdown for 0 ms forsinkelse på smartphone & iPad (ingen 300ms click-release delay!)
+  const handleStartStop = (e) => {
+    e.preventDefault();
     if (running) {
+      accumulatedMs += Date.now() - startedAtEpoch;
       running = false;
       if (rafId) cancelAnimationFrame(rafId);
-      elapsedMs = performance.now() - startPerf;
       renderDigits();
     } else {
+      startedAtEpoch = Date.now();
       running = true;
-      startPerf = performance.now() - elapsedMs;
       rafId = requestAnimationFrame(tick);
     }
+    persistSw();
     updateTogBtn();
   };
+  togBtn.addEventListener("pointerdown", handleStartStop, { passive: false });
 
-  backdrop.querySelector("#agSwResetBtn").onclick = () => {
+  const doReset = () => {
     running = false;
     if (rafId) cancelAnimationFrame(rafId);
-    elapsedMs = 0;
+    accumulatedMs = 0;
+    startedAtEpoch = 0;
+    persistSw();
     renderDigits();
     updateTogBtn();
   };
-
-  backdrop.querySelector("#agSwFoulBtn").onclick = () => {
-    running = false;
-    if (rafId) cancelAnimationFrame(rafId);
-    elapsedMs = 0;
-    renderDigits();
-    updateTogBtn();
-  };
+  backdrop.querySelector("#agSwResetBtn").onclick = doReset;
+  backdrop.querySelector("#agSwFoulBtn").onclick = doReset;
 
   const commitIdx = (idx) => {
     if (running) {
+      accumulatedMs += Date.now() - startedAtEpoch;
       running = false;
       if (rafId) cancelAnimationFrame(rafId);
-      elapsedMs = performance.now() - startPerf;
     }
-    const sec = +(elapsedMs / 1000).toFixed(2);
+    const sec = +(accumulatedMs / 1000).toFixed(2);
     if (sec <= 0) return alert("Start og stop uret først.");
+    const prevTrial = existingTrials?.[idx];
+    if (prevTrial !== "" && prevTrial !== null && prevTrial !== undefined) {
+      if (!confirm(`Der står allerede ${prevTrial} sek. i Forsøg #${idx + 1} for ${athleteName}.\n\nVil du overskrive med ${sec.toFixed(2).replace(".", ",")} sek.?`)) {
+        return;
+      }
+    }
+    try { localStorage.removeItem(AGILITY_SW_KEY); } catch {}
     if (onSaveTrial) onSaveTrial(idx, sec);
     close();
   };
@@ -254,16 +282,19 @@ export function openAgilityStopwatchModal({ athleteName, sex = "Mand", labSettin
   backdrop.querySelector("#agSwSave0").onclick = () => commitIdx(0);
   backdrop.querySelector("#agSwSave1").onclick = () => commitIdx(1);
   backdrop.querySelector("#agSwCloseBtn").onclick = close;
+
+  updateTogBtn();
+  renderDigits();
+  if (running) rafId = requestAnimationFrame(tick);
 }
 
-// ==================== 2. MULTI-LØBER HEAT-STOPUR TIL 2400 METER ====================
+// ==================== 2. FULDSKÆRMS 2400 M HEAT-TIDTAGNING (OFFLINE- & RELOAD-SIKKER) ====================
 export function openRun2400HeatModal({ roster = [], labSettings = null, onCommitResults }) {
-  // roster: [{ id, name, sex, existingSec }]
   const cfg = getEffectivePolitiConfig(labSettings);
-  let trackLenM = 400; // 400m (6 omgange) | 200m (12 omgange)
+  let trackLenM = 400;
   let running = false;
-  let startPerf = 0;
-  let elapsedSec = 0;
+  let startedAtEpoch = 0;
+  let accumulatedMs = 0;
   let timerInt = null;
 
   const selectedIds = new Set(roster.map((r) => r.id));
@@ -272,13 +303,62 @@ export function openRun2400HeatModal({ roster = [], labSettings = null, onCommit
     runnerState.set(r.id, { laps: 0, lapTimes: [], finishedSec: null });
   }
 
+  // Gendan aktivt heat fra localStorage hvis browseren gik offline, sov eller reloadede!
+  try {
+    const saved = JSON.parse(localStorage.getItem(HEAT_STORAGE_KEY) || "null");
+    if (saved && (Date.now() - (saved.savedAt || 0) < 4 * 60 * 60 * 1000)) {
+      const rosterIds = new Set(roster.map((r) => r.id));
+      const overlap = (saved.selectedIds || []).some((id) => rosterIds.has(id));
+      if (overlap) {
+        if (saved.trackLenM > 0) trackLenM = Number(saved.trackLenM);
+        running = Boolean(saved.running);
+        startedAtEpoch = Number(saved.startedAtEpoch) || 0;
+        accumulatedMs = Number(saved.accumulatedMs) || 0;
+        if (Array.isArray(saved.selectedIds) && saved.selectedIds.length) {
+          selectedIds.clear();
+          saved.selectedIds.forEach((id) => { if (rosterIds.has(id)) selectedIds.add(id); });
+        }
+        if (saved.runnerState && typeof saved.runnerState === "object") {
+          for (const [id, st] of Object.entries(saved.runnerState)) {
+            if (runnerState.has(id)) runnerState.set(id, st);
+          }
+        }
+      }
+    }
+  } catch {}
+
+  const getElapsedSec = () => {
+    const ms = running ? (accumulatedMs + (Date.now() - startedAtEpoch)) : accumulatedMs;
+    return Math.max(0, ms / 1000);
+  };
+
+  const persistHeat = () => {
+    try {
+      const obj = {
+        savedAt: Date.now(),
+        trackLenM,
+        running,
+        startedAtEpoch,
+        accumulatedMs,
+        selectedIds: Array.from(selectedIds),
+        runnerState: Object.fromEntries(runnerState.entries())
+      };
+      localStorage.setItem(HEAT_STORAGE_KEY, JSON.stringify(obj));
+    } catch {}
+  };
+
+  const clearPersistedHeat = () => {
+    try { localStorage.removeItem(HEAT_STORAGE_KEY); } catch {}
+  };
+
   let backdrop = document.getElementById("politiHeat2400Backdrop");
   if (!backdrop) {
     backdrop = document.createElement("div");
     backdrop.id = "politiHeat2400Backdrop";
-    backdrop.className = "modal-backdrop ipad-allowed-modal no-print";
+    backdrop.className = "politi-heat-fullscreen ipad-allowed-modal no-print";
     document.body.appendChild(backdrop);
   }
+  backdrop.className = "politi-heat-fullscreen ipad-allowed-modal no-print";
   backdrop.classList.remove("hidden");
 
   const close = () => {
@@ -288,51 +368,59 @@ export function openRun2400HeatModal({ roster = [], labSettings = null, onCommit
 
   const updateClockDom = () => {
     const el = backdrop.querySelector("#heatClockDigits");
-    if (el) el.textContent = formatSecondsToMmSs(Math.floor(elapsedSec));
+    if (el) el.textContent = formatSecondsToMmSs(Math.floor(getElapsedSec()));
+  };
+
+  const ensureInterval = () => {
+    if (timerInt) clearInterval(timerInt);
+    if (running) {
+      timerInt = setInterval(updateClockDom, 200);
+    }
   };
 
   const renderModal = () => {
-    const totalLaps = Math.round(2400 / trackLenM);
+    const curSec = getElapsedSec();
+    const isStarted = running || curSec > 0;
+    const totalLaps = Math.max(1, +(2400 / Math.max(50, trackLenM)).toFixed(2));
+    const totalLapsCeil = Math.ceil(2400 / Math.max(50, trackLenM));
     const activeRunners = roster.filter((r) => selectedIds.has(r.id));
     const finishedCount = activeRunners.filter((r) => runnerState.get(r.id)?.finishedSec !== null).length;
 
     backdrop.innerHTML = `
-      <div class="modal-card modal-lg" style="max-width:860px;">
-        <div class="modal-header" style="background:#0b1c36;color:#ffffff;">
-          <div>
-            <h2 style="margin:0;font-size:17px;color:#ffffff;">🏃 2400 m Heat-Tidtagning</h2>
-            <div style="font-size:12px;color:#cbd5e1;">${activeRunners.length} løbere i heatet · ${finishedCount} i mål</div>
+      <div class="politi-heat-fs-shell">
+        <div class="politi-heat-fs-head">
+          <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+            <div>
+              <div style="font-size:11px;font-weight:800;color:#93c5fd;text-transform:uppercase;letter-spacing:0.04em;">🏃 2400 METER HEAT-TIDTAGNING · GEMMES LØBENDE OFFLINE</div>
+              <div style="display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;">
+                <span id="heatClockDigits" class="mono" style="font-size:44px;font-weight:900;color:#fde047;line-height:1.05;">${formatSecondsToMmSs(Math.floor(curSec))}</span>
+                <span style="font-size:13px;color:#cbd5e1;font-weight:700;">${activeRunners.length} løbere · ${finishedCount} i mål · Omgang: ${trackLenM} m (${totalLaps} omg.)</span>
+              </div>
+            </div>
           </div>
-          <button type="button" id="heatCloseBtn" class="btn btn-ghost btn-sm" style="color:#ffffff;">✕</button>
+
+          <div class="btn-group" style="gap:8px;flex-wrap:wrap;">
+            <div style="display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.1);padding:4px 8px;border-radius:8px;border:1px solid rgba(255,255,255,0.2);">
+              <button type="button" id="heat400Btn" class="btn btn-xs ${trackLenM === 400 ? "btn-primary" : "btn-secondary"}" style="${trackLenM === 400 ? "background:#eab308;color:#0b1c36;font-weight:900;" : ""}">400 m</button>
+              <input id="heatTrackLenInp" type="number" min="50" max="2400" step="10" class="compact-input mono" style="width:72px;height:28px;text-align:center;" value="${trackLenM}" title="Angiv egen omgangslængde i meter" />
+              <span style="font-size:11.5px;color:#e2e8f0;font-weight:700;">m / omg.</span>
+            </div>
+
+            <button type="button" id="heatStartStopBtn" class="btn btn-primary" style="min-width:150px;height:46px;font-size:16px;font-weight:900;touch-action:manipulation;background:${running ? "#dc2626" : "#16a34a"};">
+              ${running ? "⏸ PAUSE" : (curSec > 0 ? "▶ FORTSÆT" : "▶ START HEAT")}
+            </button>
+            <button type="button" id="heatResetBtn" class="btn btn-secondary" style="width:46px;height:46px;font-size:18px;font-weight:900;padding:0;" title="Nulstil heat">↺</button>
+            <button type="button" id="heatCloseBtn" class="btn btn-ghost btn-sm" style="color:#ffffff;border-color:rgba(255,255,255,0.3);">✕ Luk</button>
+          </div>
         </div>
 
-        <div class="modal-body">
-          <!-- Top Clock & Track Length Bar -->
-          <div class="politi-heat-topbar mb-12">
-            <div>
-              <div style="font-size:11px;font-weight:800;color:#93c5fd;text-transform:uppercase;">FÆLLES HEAT-UR</div>
-              <div id="heatClockDigits" class="mono" style="font-size:38px;font-weight:900;color:#ffffff;line-height:1.1;">${formatSecondsToMmSs(Math.floor(elapsedSec))}</div>
-            </div>
-
-            <div class="btn-group">
-              <div class="file-mode-switch">
-                <button type="button" class="file-mode-btn ${trackLenM === 400 ? "active" : ""}" data-track="400">400 m bane (6 omg.)</button>
-                <button type="button" class="file-mode-btn ${trackLenM === 200 ? "active" : ""}" data-track="200">200 m hal (12 omg.)</button>
-              </div>
-              <button type="button" id="heatStartStopBtn" class="btn btn-primary" style="min-width:130px;height:44px;font-size:15px;font-weight:900;background:${running ? "#dc2626" : "#16a34a"};">
-                ${running ? "⏸ PAUSE" : (elapsedSec > 0 ? "▶ FORTSÆT" : "▶ START HEAT")}
-              </button>
-              <button type="button" id="heatResetBtn" class="btn btn-secondary btn-sm">↺ Nulstil</button>
-            </div>
-          </div>
-
-          <!-- Runner Selection (before start) -->
-          ${!running && elapsedSec === 0 ? `
-            <div class="mb-10" style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:9px;padding:8px 11px;">
-              <div style="font-size:11.5px;font-weight:800;color:#475569;margin-bottom:6px;">Vælg løbere i dette heat:</div>
+        <div class="politi-heat-fs-body">
+          ${!isStarted ? `
+            <div class="mb-12" style="background:#ffffff;border:1px solid #cbd5e1;border-radius:10px;padding:10px 14px;">
+              <div style="font-size:12px;font-weight:800;color:#0f2b5c;margin-bottom:6px;">Vælg løbere i dette heat (${activeRunners.length} valgt):</div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;">
                 ${roster.map((r) => `
-                  <label class="checkbox-inline" style="padding:3px 9px;border-radius:999px;border:1px solid ${selectedIds.has(r.id) ? "#0f2b5c" : "#cbd5e1"};background:${selectedIds.has(r.id) ? "#e3ecf9" : "#fff"};font-weight:700;color:#0b1c36;">
+                  <label class="checkbox-inline" style="padding:4px 10px;border-radius:999px;border:1px solid ${selectedIds.has(r.id) ? "#0f2b5c" : "#cbd5e1"};background:${selectedIds.has(r.id) ? "#e3ecf9" : "#f8fafc"};font-weight:700;color:#0b1c36;">
                     <input type="checkbox" class="heat-pick-chk" value="${esc(r.id)}" ${selectedIds.has(r.id) ? "checked" : ""} />
                     <span>${esc(r.name)} (${r.sex === "Kvinde" ? "K" : "M"})</span>
                   </label>
@@ -341,29 +429,29 @@ export function openRun2400HeatModal({ roster = [], labSettings = null, onCommit
             </div>
           ` : ""}
 
-          <!-- Runner Cards Grid -->
-          <div class="politi-heat-grid mb-12">
+          <div class="politi-heat-fs-grid">
             ${activeRunners.map((r) => {
               const st = runnerState.get(r.id);
               const isDone = st.finishedSec !== null;
               const ev = isDone ? gradeRun2400(st.finishedSec, r.sex, cfg) : null;
-              const estTotalSec = (!isDone && st.laps > 0 && st.lapTimes.length)
-                ? Math.round((st.lapTimes[st.lapTimes.length - 1] / st.laps) * totalLaps)
+              const distRunM = st.laps * trackLenM;
+              const estTotalSec = (!isDone && distRunM > 0 && st.lapTimes.length)
+                ? Math.round((st.lapTimes[st.lapTimes.length - 1] / distRunM) * 2400)
                 : null;
               return `
                 <div class="politi-runner-card ${isDone ? "is-finished" : ""}">
                   <div class="flex-between mb-6">
-                    <strong>${esc(r.name)} <span class="help-text">(${r.sex === "Kvinde" ? "K" : "M"})</span></strong>
+                    <strong style="font-size:14.5px;">${esc(r.name)} <span class="help-text">(${r.sex === "Kvinde" ? "K" : "M"})</span></strong>
                     ${isDone
-                      ? `<span class="politi-grade-badge ${gradeCssClass(ev.grade)}">${ev.formatted} (${formatGrade(ev.grade)})</span>`
-                      : `<span class="badge badge-neutral mono">Omg. ${st.laps}/${totalLaps}</span>`
+                      ? `<span class="politi-grade-badge politi-grade-hero ${gradeCssClass(ev.grade)}" style="font-size:14px;padding:3px 10px;">${ev.formatted} · ${formatGrade(ev.grade)}</span>`
+                      : `<span class="badge badge-neutral mono" style="font-size:12px;">Omg. ${st.laps}/${totalLapsCeil} (${distRunM} m)</span>`
                     }
                   </div>
-                  ${estTotalSec ? `<div class="help-text mb-6" style="font-size:11px;">Estimeret sluttid: <strong class="mono">${formatSecondsToMmSs(estTotalSec)}</strong></div>` : ""}
+                  ${estTotalSec ? `<div class="help-text mb-6" style="font-size:11.5px;">Est. sluttid: <strong class="mono">${formatSecondsToMmSs(estTotalSec)}</strong></div>` : ""}
                   <div class="btn-group" style="width:100%;">
                     ${!isDone ? `
-                      <button type="button" class="btn btn-secondary btn-sm heat-lap-btn" data-rid="${esc(r.id)}" style="flex:1;" ${elapsedSec <= 0 ? "disabled" : ""}>+ Omgang</button>
-                      <button type="button" class="btn btn-primary btn-sm heat-fin-btn" data-rid="${esc(r.id)}" style="flex:1;background:#16a34a;" ${elapsedSec <= 0 ? "disabled" : ""}>🏁 I MÅL</button>
+                      <button type="button" class="btn btn-secondary heat-lap-btn" data-rid="${esc(r.id)}" style="flex:1;height:42px;font-weight:800;touch-action:manipulation;" ${!isStarted ? "disabled" : ""}>+ Omgang</button>
+                      <button type="button" class="btn btn-primary heat-fin-btn" data-rid="${esc(r.id)}" style="flex:1;height:42px;font-weight:900;background:#16a34a;touch-action:manipulation;" ${!isStarted ? "disabled" : ""}>🏁 I MÅL</button>
                     ` : `
                       <button type="button" class="btn btn-ghost btn-xs heat-undo-btn" data-rid="${esc(r.id)}">↩ Fortryd mål</button>
                     `}
@@ -372,15 +460,15 @@ export function openRun2400HeatModal({ roster = [], labSettings = null, onCommit
               `;
             }).join("")}
           </div>
+        </div>
 
-          <div class="flex-between" style="border-top:1px solid #e2e8f0;padding-top:10px;">
-            <span class="help-text">Alle løbere markeret <strong>🏁 I MÅL</strong> gemmes direkte i testrunden.</span>
-            <div class="btn-group">
-              <button type="button" id="heatCancelBtn" class="btn btn-ghost btn-sm">Annuller</button>
-              <button type="button" id="heatSaveAllBtn" class="btn btn-primary" ${finishedCount === 0 ? "disabled" : ""}>
-                ✓ Gem ${finishedCount} sluttid${finishedCount === 1 ? "" : "er"} i testrunden
-              </button>
-            </div>
+        <div class="politi-heat-fs-footer">
+          <span class="help-text">💾 Alle omgange og sluttider gemmes lokalt ved hvert tryk — intet går tabt ved offline eller reload.</span>
+          <div class="btn-group">
+            <button type="button" id="heatCancelBtn" class="btn btn-ghost btn-sm">Luk (bevar aktivt heat)</button>
+            <button type="button" id="heatSaveAllBtn" class="btn btn-primary" ${finishedCount === 0 ? "disabled" : ""}>
+              ✓ Gem ${finishedCount} sluttid${finishedCount === 1 ? "" : "er"} i testrunden
+            </button>
           </div>
         </div>
       </div>
@@ -389,81 +477,108 @@ export function openRun2400HeatModal({ roster = [], labSettings = null, onCommit
     backdrop.querySelector("#heatCloseBtn").onclick = close;
     backdrop.querySelector("#heatCancelBtn").onclick = close;
 
-    backdrop.querySelectorAll("[data-track]").forEach((b) => {
-      b.onclick = () => { trackLenM = Number(b.dataset.track); renderModal(); };
-    });
+    backdrop.querySelector("#heat400Btn").onclick = () => { trackLenM = 400; persistHeat(); renderModal(); };
+    backdrop.querySelector("#heatTrackLenInp").onchange = (e) => {
+      const v = Math.max(50, Math.min(2400, Math.round(Number(e.target.value) || 400)));
+      trackLenM = v;
+      persistHeat();
+      renderModal();
+    };
+
     backdrop.querySelectorAll(".heat-pick-chk").forEach((chk) => {
       chk.onchange = () => {
         if (chk.checked) selectedIds.add(chk.value);
         else selectedIds.delete(chk.value);
+        persistHeat();
         renderModal();
       };
     });
 
-    backdrop.querySelector("#heatStartStopBtn").onclick = () => {
+    const startStopEl = backdrop.querySelector("#heatStartStopBtn");
+    startStopEl.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
       if (running) {
+        accumulatedMs += Date.now() - startedAtEpoch;
         running = false;
-        if (timerInt) clearInterval(timerInt);
-        elapsedSec = (performance.now() - startPerf) / 1000;
       } else {
+        startedAtEpoch = Date.now();
         running = true;
-        startPerf = performance.now() - elapsedSec * 1000;
-        timerInt = setInterval(() => {
-          elapsedSec = (performance.now() - startPerf) / 1000;
-          updateClockDom();
-        }, 200);
       }
+      persistHeat();
+      ensureInterval();
       renderModal();
-    };
+    }, { passive: false });
 
     backdrop.querySelector("#heatResetBtn").onclick = () => {
-      if (elapsedSec > 0 && !confirm("Nulstil heat-uret og alle registrerede omgange?")) return;
+      if (getElapsedSec() > 0 && !confirm("Nulstil heat-uret og alle registrerede omgange?")) return;
       running = false;
       if (timerInt) clearInterval(timerInt);
-      elapsedSec = 0;
+      accumulatedMs = 0;
+      startedAtEpoch = 0;
       for (const st of runnerState.values()) { st.laps = 0; st.lapTimes = []; st.finishedSec = null; }
+      clearPersistedHeat();
       renderModal();
     };
 
     backdrop.querySelectorAll(".heat-lap-btn").forEach((b) => {
-      b.onclick = () => {
+      b.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        if (b.disabled) return;
         const st = runnerState.get(b.dataset.rid);
         if (!st) return;
+        const nowSec = Math.max(1, Math.round(getElapsedSec()));
         st.laps++;
-        st.lapTimes.push(Math.round(elapsedSec));
-        if (st.laps >= totalLaps) st.finishedSec = Math.round(elapsedSec);
+        st.lapTimes.push(nowSec);
+        if (st.laps * trackLenM >= 2400) st.finishedSec = nowSec;
+        persistHeat();
         renderModal();
-      };
+      }, { passive: false });
     });
+
     backdrop.querySelectorAll(".heat-fin-btn").forEach((b) => {
-      b.onclick = () => {
+      b.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        if (b.disabled) return;
         const st = runnerState.get(b.dataset.rid);
         if (!st) return;
-        st.finishedSec = Math.max(1, Math.round(elapsedSec));
+        st.finishedSec = Math.max(1, Math.round(getElapsedSec()));
+        persistHeat();
         renderModal();
-      };
+      }, { passive: false });
     });
+
     backdrop.querySelectorAll(".heat-undo-btn").forEach((b) => {
       b.onclick = () => {
         const st = runnerState.get(b.dataset.rid);
         if (!st) return;
         st.finishedSec = null;
+        persistHeat();
         renderModal();
       };
     });
 
     backdrop.querySelector("#heatSaveAllBtn").onclick = () => {
       const results = [];
+      const overwrites = [];
       for (const r of activeRunners) {
         const st = runnerState.get(r.id);
         if (st?.finishedSec !== null) {
           results.push({ id: r.id, sec: st.finishedSec, str: formatSecondsToMmSs(st.finishedSec) });
+          if (r.existingSec) overwrites.push(`${r.name} (har ${formatSecondsToMmSs(r.existingSec)} → ny ${formatSecondsToMmSs(st.finishedSec)})`);
+        }
+      }
+      if (overwrites.length) {
+        if (!confirm(`Følgende løbere har allerede en registreret 2400 m tid:\n• ${overwrites.join("\n• ")}\n\nVil du overskrive de eksisterende tider?`)) {
+          return;
         }
       }
       if (results.length && onCommitResults) onCommitResults(results);
+      running = false;
+      clearPersistedHeat();
       close();
     };
   };
 
+  ensureInterval();
   renderModal();
 }

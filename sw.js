@@ -1,38 +1,38 @@
 // sw.js — Offline-kompatibel PWA Service Worker til Politi Test Lab (v1)
-const APP_VERSION = "v3";
+const APP_VERSION = "v12";
 const CACHE_PREFIX = "politi-test-lab-";
-const CACHE_NAME = "politi-test-lab-v3";
+const CACHE_NAME = "politi-test-lab-v12";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
   "./manifest.json",
   "./assets/pwa-icon.svg",
   "./assets/logo.svg",
-  "./css/base.css?v=3",
-  "./css/layout.css?v=3",
-  "./css/components.css?v=3",
-  "./css/charts.css?v=3",
-  "./css/feedback-print.css?v=3",
-  "./js/app.js?v=3",
-  "./js/politi-grading.js?v=3",
-  "./js/politi-timers.js?v=3",
-  "./js/storage.js?v=3",
-  "./js/charts-svg.js?v=3",
-  "./js/cloud-sync.js?v=3",
-  "./js/ipad-helper.js?v=3",
-  "./js/focus-guard.js?v=3",
-  "./js/qr-svg.js?v=3",
-  "./js/dnd-sortable.js?v=3",
-  "./js/roster-importer.js?v=3",
-  "./js/tester-combo.js?v=3",
-  "./js/tag-picker.js?v=3",
-  "./js/views/data-view.js?v=3",
-  "./js/views/profile-view.js?v=3",
-  "./js/views/overview-report-view.js?v=3",
-  "./js/views/teams-floor-view.js?v=3",
-  "./js/views/lab-analytics-view.js?v=3",
-  "./js/views/tests-hub-view.js?v=3",
-  "./js/views/users-view.js?v=3"
+  "./css/base.css?v=12",
+  "./css/layout.css?v=12",
+  "./css/components.css?v=12",
+  "./css/charts.css?v=12",
+  "./css/feedback-print.css?v=12",
+  "./js/app.js?v=12",
+  "./js/politi-grading.js?v=12",
+  "./js/politi-timers.js?v=12",
+  "./js/storage.js?v=12",
+  "./js/charts-svg.js?v=12",
+  "./js/cloud-sync.js?v=12",
+  "./js/ipad-helper.js?v=12",
+  "./js/focus-guard.js?v=12",
+  "./js/qr-svg.js?v=12",
+  "./js/dnd-sortable.js?v=12",
+  "./js/roster-importer.js?v=12",
+  "./js/tester-combo.js?v=12",
+  "./js/tag-picker.js?v=12",
+  "./js/views/data-view.js?v=12",
+  "./js/views/profile-view.js?v=12",
+  "./js/views/overview-report-view.js?v=12",
+  "./js/views/teams-floor-view.js?v=12",
+  "./js/views/lab-analytics-view.js?v=12",
+  "./js/views/tests-hub-view.js?v=12",
+  "./js/views/users-view.js?v=12"
 ];
 
 function isCacheableStaticCdn(url) {

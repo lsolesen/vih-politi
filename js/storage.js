@@ -5,7 +5,7 @@ import {
   parseMmSsToSeconds,
   formatSecondsToMmSs,
   normalizeSex
-} from "./politi-grading.js?v=3";
+} from "./politi-grading.js?v=12";
 
 export const STORAGE_KEY = "politi_test_lab_state_v1";
 export const APP_ID = "politi-test-lab";

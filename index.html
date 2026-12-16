@@ -14,11 +14,11 @@
   <link rel="apple-touch-icon" href="assets/pwa-icon.svg" />
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin />
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
-  <link rel="stylesheet" href="css/base.css?v=3" />
-  <link rel="stylesheet" href="css/layout.css?v=3" />
-  <link rel="stylesheet" href="css/components.css?v=3" />
-  <link rel="stylesheet" href="css/charts.css?v=3" />
-  <link rel="stylesheet" href="css/feedback-print.css?v=3" media="all" />
+  <link rel="stylesheet" href="css/base.css?v=12" />
+  <link rel="stylesheet" href="css/layout.css?v=12" />
+  <link rel="stylesheet" href="css/components.css?v=12" />
+  <link rel="stylesheet" href="css/charts.css?v=12" />
+  <link rel="stylesheet" href="css/feedback-print.css?v=12" media="all" />
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" defer></script>
   <script>
@@ -260,9 +260,9 @@
         <div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <h2 style="margin:0;">⚙️ Indstillinger — Politi Test Lab</h2>
-            <span class="badge badge-neutral mono">v3</span>
+            <span class="badge badge-neutral mono">v12</span>
           </div>
-          <div class="help-text mt-4">Backup, Branding, Kravkrav, Firebase Cloud (<code>politi_lab_workspaces</code>) &amp; Papirkurv</div>
+          <div class="help-text mt-4">Backup, Branding, Kravtabeller, Firebase Cloud &amp; Papirkurv</div>
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
           <button type="button" id="manualCheckAppUpdateBtn" class="btn btn-secondary btn-xs">🔄 Opdatér app</button>
@@ -387,7 +387,7 @@
               <span class="cloud-beacon"></span>
               <div>
                 <strong id="cloudHeroHeadline" class="cloud-hero-title">Kun lokal lagring</strong>
-                <div id="cloudHeroSubtext" class="cloud-hero-sub">Bruger <code>politi_lab_workspaces</code> — 100 % isoleret fra <code>force_workspaces</code> og <code>vo2_workspaces</code>!</div>
+                <div id="cloudHeroSubtext" class="cloud-hero-sub">Synkroniserer deltagere, prøver og live iPad-stationer med Firebase Cloud.</div>
               </div>
             </div>
             <div class="cloud-hero-actions">
@@ -457,7 +457,7 @@
         </div>
 
         <details class="cloud-details-card mb-12">
-          <summary class="cloud-details-summary">🛡️ Vis anbefalede Firestore sikkerhedsregler (understøtter VO2, Kraft og Politi i samme projekt)</summary>
+          <summary class="cloud-details-summary">🛡️ Vis anbefalede Firestore sikkerhedsregler</summary>
           <pre id="cloudRulesPreview" class="mono-textarea mt-8" style="font-size:11px;background:#fff;padding:8px;border-radius:6px;overflow:auto;"></pre>
         </details>
 
@@ -480,6 +480,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=3"></script>
+  <script type="module" src="js/app.js?v=12"></script>
 </body>
 </html>

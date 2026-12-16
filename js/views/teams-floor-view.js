@@ -11,16 +11,16 @@ import {
   splitNestedTagSegments,
   renameTagAcrossWorkspace,
   uid
-} from "../storage.js?v=3";
-import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=3";
-import { openBatchFeedbackModal } from "./overview-report-view.js?v=3";
+} from "../storage.js?v=12";
+import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=12";
+import { openBatchFeedbackModal } from "./overview-report-view.js?v=12";
 import {
   parseDelimitedCsvMatrix,
   extractRosterFromMatrix,
   findTeamMergeSuggestions,
   compareAthleteDobs,
   normName
-} from "../roster-importer.js?v=3";
+} from "../roster-importer.js?v=12";
 
 const COLLAPSED_FOLDERS_KEY = "politi_test_lab_collapsed_team_folders_v1";
 const collapsedTeamFolders = new Set((() => {

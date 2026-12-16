@@ -1,5 +1,5 @@
 // js/roster-importer.js — Deltager-navneliste import (CSV / Excel / kopiér-indsæt) & Dublet-fletning (Merge) til Politi Test Lab
-import { recomputeTestSessionMetrics, normalizeSexValue, uid } from "./storage.js?v=3";
+import { recomputeTestSessionMetrics, normalizeSexValue, uid } from "./storage.js?v=12";
 
 export function parseDelimitedCsvMatrix(rawText) {
   const text = String(rawText || "").replace(/^\uFEFF/, "");

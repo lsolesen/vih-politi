@@ -1,6 +1,6 @@
 // js/ipad-helper.js — Politi Test Lab Multi-Station iPad QR (politi_live_captures)
-import { generateQrSvg } from "./qr-svg.js?v=3";
-import { getFirestoreForLiveCapture } from "./cloud-sync.js?v=3";
+import { generateQrSvg } from "./qr-svg.js?v=12";
+import { getFirestoreForLiveCapture } from "./cloud-sync.js?v=12";
 import {
   POLITI_EXERCISES,
   DEFAULT_POLITI_CONFIG,
@@ -11,9 +11,9 @@ import {
   formatSecondsToMmSs,
   floorTo5Cm,
   normalizeSex
-} from "./politi-grading.js?v=3";
-import { createNewTestSession, recomputeTestSessionMetrics } from "./storage.js?v=3";
-import { renderExerciseGuideHtml, openAgilityStopwatchModal, openRun2400HeatModal } from "./politi-timers.js?v=3";
+} from "./politi-grading.js?v=12";
+import { createNewTestSession, recomputeTestSessionMetrics } from "./storage.js?v=12";
+import { renderExerciseGuideHtml, openAgilityStopwatchModal, openRun2400HeatModal } from "./politi-timers.js?v=12";
 
 export const LIVE_COLLECTION = "politi_live_captures";
 const IPAD_BACKUPS_KEY = "politi_test_lab_ipad_local_backups_v1";
@@ -46,18 +46,6 @@ export function buildFirestoreSecurityRulesSnippet(hostAuthExpr = "true") {
   return `rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /vo2_workspaces/{wsId}/{document=**} {
-      allow read, write: if ${hostAuthExpr};
-    }
-    match /vo2_live_captures/{sessionId} {
-      allow read, write: if true;
-    }
-    match /force_workspaces/{wsId}/{document=**} {
-      allow read, write: if ${hostAuthExpr};
-    }
-    match /force_live_captures/{sessionId} {
-      allow read, write: if true;
-    }
     match /politi_lab_workspaces/{wsId}/{document=**} {
       allow read, write: if ${hostAuthExpr};
     }
@@ -103,13 +91,68 @@ export async function openHostIpadQrModal({
   test = null,
   onRemoteDataApplied
 }) {
+  let modal = document.getElementById("hostIpadQrModal");
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "hostIpadQrModal";
+    modal.className = "modal-backdrop no-print";
+    document.body.appendChild(modal);
+  }
+  modal.style.cssText = "position:fixed;inset:0;z-index:9999;background:rgba(11,28,54,0.62);display:flex;align-items:center;justify-content:center;padding:16px;";
+  modal.classList.remove("hidden");
+
+  const closeQrModal = () => {
+    modal.classList.add("hidden");
+    modal.style.display = "none";
+  };
+  modal.onclick = (e) => { if (e.target === modal) closeQrModal(); };
+
+  const showModalErr = (title, msg, extraHtml = "") => {
+    modal.innerHTML = `
+      <div class="modal-card" style="max-width:540px;width:100%;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,0.3);">
+        <div class="modal-header" style="padding:12px 16px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;">
+          <h2 style="margin:0;font-size:16px;color:#991b1b;">${esc(title)}</h2>
+          <button type="button" id="closeHostQrModalBtn" class="btn btn-ghost btn-sm">✕</button>
+        </div>
+        <div class="modal-body" style="padding:16px;">
+          <div class="lac-baseline-notice warn mb-10">${esc(msg)}</div>
+          ${extraHtml}
+          <div class="flex-end mt-12"><button type="button" id="doneHostQrErrBtn" class="btn btn-secondary btn-sm">Luk</button></div>
+        </div>
+      </div>
+    `;
+    modal.querySelector("#closeHostQrModalBtn").onclick = closeQrModal;
+    modal.querySelector("#doneHostQrErrBtn").onclick = closeQrModal;
+  };
+
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
-    alert("📴 Du er offline lige nu. Live Gulv-iPad via QR kræver internetforbindelse — alle lokale indtastninger på PC'en virker 100 % offline.");
+    showModalErr("📴 Offline", "Du er offline lige nu. Live Gulv-iPad via QR kræver internetforbindelse — alle lokale indtastninger på PC'en virker 100 % offline.");
     return;
   }
-  const { sdk, db, config, errorMessage } = await getFirestoreForLiveCapture();
+
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:480px;width:100%;background:#fff;border-radius:12px;overflow:hidden;">
+      <div class="modal-header" style="padding:12px 16px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;">
+        <h2 style="margin:0;font-size:16px;">📱 Politi iPad-stationer (QR)</h2>
+        <button type="button" id="closeHostQrModalBtn" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+      <div class="modal-body" style="text-align:center;padding:24px;">
+        <div style="font-size:14px;font-weight:700;color:#0f2b5c;">⏳ Forbinder til Firebase Cloud...</div>
+      </div>
+    </div>
+  `;
+  modal.querySelector("#closeHostQrModalBtn").onclick = closeQrModal;
+
+  let fbRes;
+  try {
+    fbRes = await getFirestoreForLiveCapture();
+  } catch (err) {
+    showModalErr("⚠️ Forbindelsesfejl", `Kunne ikke hente Firebase-forbindelse: ${err?.message || err}`);
+    return;
+  }
+  const { sdk, db, config, errorMessage } = fbRes || {};
   if (!sdk || !db || !config?.apiKey || !config?.projectId) {
-    alert(errorMessage || "Slå først Firebase Cloud-synkronisering til under ⚙️ Indstillinger → ☁️ Cloud-synkronisering, så PC og iPad kan synkronisere live.");
+    showModalErr("☁️ Cloud-synkronisering ikke aktiv", errorMessage || "Slå først Firebase Cloud-synkronisering til under ⚙️ Indstillinger → ☁️ Cloud-synkronisering, så PC og iPad kan synkronisere live.");
     return;
   }
 
@@ -172,11 +215,65 @@ export async function openHostIpadQrModal({
     athletesMap
   };
 
+
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:520px;">
+      <div class="modal-header">
+        <h2 style="margin:0;font-size:16px;">📱 Politi iPad-stationer (QR)</h2>
+        <button type="button" id="closeHostQrModalBtn" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+      <div class="modal-body" style="text-align:center;padding:24px;">
+        <div style="font-size:14px;font-weight:700;color:#0f2b5c;">⏳ Opretter live iPad-session i Firestore...</div>
+        <div class="help-text mt-4">Forbinder til <code>${LIVE_COLLECTION}</code></div>
+      </div>
+    </div>
+  `;
+  modal.querySelector("#closeHostQrModalBtn").onclick = () => closeQrModal();
+
   const docRef = sdk.doc(db, LIVE_COLLECTION, sessionId);
   try {
-    await sdk.setDoc(docRef, JSON.parse(JSON.stringify(docPayload)), { merge: true });
+    await Promise.race([
+      sdk.setDoc(docRef, JSON.parse(JSON.stringify(docPayload)), { merge: true }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("Firestore svarede ikke inden for 6 sekunder (tjek netværk eller Firestore-regler).")), 6000))
+    ]);
   } catch (err) {
-    alert(`Kunne ikke oprette Live iPad-session:\n${err?.message || err}`);
+    const msg = String(err?.message || err || "");
+    const isPerm = String(err?.code || "").includes("permission") || msg.toLowerCase().includes("permission");
+    const rulesSnippet = buildFirestoreSecurityRulesSnippet("true");
+    modal.innerHTML = `
+      <div class="modal-card" style="max-width:560px;">
+        <div class="modal-header">
+          <h2 style="margin:0;font-size:16px;color:#991b1b;">⚠️ Kunne ikke åbne iPad QR-session</h2>
+          <button type="button" id="closeHostQrModalBtn" class="btn btn-ghost btn-sm">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="lac-baseline-notice warn mb-10">
+            <strong>Fejl fra Firestore:</strong> ${esc(msg)}
+          </div>
+          ${isPerm ? `
+            <p class="help-text mb-8">
+              Din Firebase-database blokerer skrivning til den nye kollektion <code>${LIVE_COLLECTION}</code>.
+              Indsæt disse regler i <strong>Firebase Console → Firestore Database → Rules</strong> og klik <em>Publish</em>:
+            </p>
+            <pre class="mono-textarea mb-10" style="font-size:11px;background:#f8fafc;padding:9px;border:1px solid #cbd5e1;border-radius:7px;overflow:auto;">${esc(rulesSnippet)}</pre>
+            <div class="flex-between">
+              <button type="button" id="copyPolitiRulesBtn" class="btn btn-primary btn-sm">📋 Kopiér Firestore-regler</button>
+              <button type="button" id="doneHostQrErrBtn" class="btn btn-secondary btn-sm">Luk</button>
+            </div>
+          ` : `
+            <div class="flex-end"><button type="button" id="doneHostQrErrBtn" class="btn btn-secondary btn-sm">Luk</button></div>
+          `}
+        </div>
+      </div>
+    `;
+    modal.querySelector("#closeHostQrModalBtn").onclick = () => closeQrModal();
+    modal.querySelector("#doneHostQrErrBtn").onclick = () => closeQrModal();
+    const cpBtn = modal.querySelector("#copyPolitiRulesBtn");
+    if (cpBtn) {
+      cpBtn.onclick = async () => {
+        try { await navigator.clipboard.writeText(rulesSnippet); cpBtn.textContent = "✓ Regler kopieret!"; } catch {}
+      };
+    }
     return;
   }
 
@@ -226,14 +323,7 @@ export async function openHostIpadQrModal({
   const baseUrl = savedBase || defaultBase;
   const buildUrl = (b) => `${b.replace(/#.*$/, "")}#ipad=${encodeURIComponent(sessionId)}&p=${encodeURIComponent(config.projectId)}&k=${encodeURIComponent(config.apiKey)}`;
 
-  let modal = document.getElementById("hostIpadQrModal");
-  if (!modal) {
-    modal = document.createElement("div");
-    modal.id = "hostIpadQrModal";
-    modal.className = "modal-backdrop no-print";
-    document.body.appendChild(modal);
-  }
-  modal.classList.remove("hidden");
+
 
   const renderModalContent = (curBase) => {
     const fullUrl = buildUrl(curBase);
@@ -271,8 +361,8 @@ export async function openHostIpadQrModal({
         </div>
       </div>
     `;
-    modal.querySelector("#closeHostQrModalBtn").onclick = () => modal.classList.add("hidden");
-    modal.querySelector("#doneHostQrModalBtn").onclick = () => modal.classList.add("hidden");
+    modal.querySelector("#closeHostQrModalBtn").onclick = () => closeQrModal();
+    modal.querySelector("#doneHostQrModalBtn").onclick = () => closeQrModal();
     modal.querySelector("#updateQrBaseBtn").onclick = () => {
       const nextB = modal.querySelector("#ipadPublicBaseInput").value.trim() || defaultBase;
       localStorage.setItem(PUBLIC_BASE_URL_KEY, nextB);
@@ -285,7 +375,7 @@ export async function openHostIpadQrModal({
       if (!confirm("Luk og slet denne live iPad-session?")) return;
       try { await sdk.deleteDoc(docRef); } catch {}
       if (hostListeners.has(sessionId)) { try { hostListeners.get(sessionId)(); } catch {} hostListeners.delete(sessionId); }
-      modal.classList.add("hidden");
+      closeQrModal();
     };
   };
   renderModalContent(baseUrl);
@@ -318,28 +408,89 @@ export async function initIpadHelperMode() {
   let selectedAthId = null;
   let pendingPatch = {};
   let pushTimer = null;
+  let syncState = "online"; // 'online' | 'syncing' | 'offline'
+  let hasSentHello = false;
+  let closedLocally = false;
+  let unsubIpadSnap = null;
+  const undoStack = []; // [{ label, restore: () => void }]
+
+  const pushUndo = (label, restoreFn) => {
+    undoStack.push({ label, restore: restoreFn });
+    if (undoStack.length > 25) undoStack.shift();
+  };
+
+  const confirmOverwrite = (prevVal, nextVal, fieldLabel) => {
+    const hasPrev = prevVal !== "" && prevVal !== null && prevVal !== undefined;
+    if (!hasPrev || String(prevVal) === String(nextVal)) return true;
+    const nextTxt = (nextVal === "" || nextVal === null || nextVal === undefined) ? "(tom)" : String(nextVal);
+    return confirm(`Der står allerede "${prevVal}" i ${fieldLabel}.\n\nVil du overskrive med "${nextTxt}"?`);
+  };
+
+  const updateSyncBadge = () => {
+    const b = root.querySelector("#ipadLiveSyncPill");
+    if (!b) return;
+    b.className = `ipad-sync-icon-badge ${syncState === "online" ? "st-online" : syncState === "syncing" ? "st-syncing" : "st-offline"}`;
+    b.innerHTML = `<span class="sync-dot"></span><span>${syncState === "online" ? "Synkroniseret" : syncState === "syncing" ? "Sender..." : "Offline (gemt lokalt)"}</span>`;
+  };
+
+  const flushPendingNow = async () => {
+    if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; }
+    if (!Object.keys(pendingPatch).length) return true;
+    const toSend = { ...pendingPatch };
+    pendingPatch = {};
+    syncState = "syncing";
+    updateSyncBadge();
+    try {
+      await sdk.updateDoc(docRef, JSON.parse(JSON.stringify(toSend)));
+      syncState = "online";
+      updateSyncBadge();
+      return true;
+    } catch {
+      pendingPatch = { ...toSend, ...pendingPatch };
+      syncState = "offline";
+      updateSyncBadge();
+      return false;
+    }
+  };
 
   const queuePatch = (dotPath, val) => {
-    if (!sessionDoc || sessionDoc.status === "locked") return;
+    if (!sessionDoc || sessionDoc.status === "locked" || closedLocally) return;
     pendingPatch[dotPath] = val;
     pendingPatch.updatedAt = Date.now();
     pendingPatch.updatedBy = "ipad";
+    syncState = "syncing";
+    updateSyncBadge();
     try {
       const all = JSON.parse(localStorage.getItem(IPAD_BACKUPS_KEY) || "{}");
       all[params.sessionId] = { savedAt: Date.now(), data: sessionDoc };
       localStorage.setItem(IPAD_BACKUPS_KEY, JSON.stringify(all));
     } catch {}
     if (pushTimer) clearTimeout(pushTimer);
-    pushTimer = setTimeout(async () => {
-      const toSend = { ...pendingPatch };
-      pendingPatch = {};
-      try { await sdk.updateDoc(docRef, JSON.parse(JSON.stringify(toSend))); } catch {}
-    }, 180);
+    pushTimer = setTimeout(() => { void flushPendingNow(); }, 180);
   };
 
   const renderIpadUi = () => {
-    if (!sessionDoc) {
-      root.innerHTML = `<div class="card"><div class="card-body"><h2>🔒 Sessionen er lukket</h2></div></div>`;
+    if (closedLocally || !sessionDoc || sessionDoc.status === "locked") {
+      root.innerHTML = `
+        <div class="card" style="max-width:520px;margin:32px auto;text-align:center;">
+          <div class="card-body" style="padding:28px 22px;">
+            <div style="font-size:40px;margin-bottom:8px;">✅</div>
+            <h2 style="margin:0 0 8px;color:#0b1c36;">iPad-session afsluttet &amp; synkroniseret</h2>
+            <p class="help-text" style="font-size:13.5px;margin-bottom:16px;">
+              Alle indtastede resultater er gemt på hovedcomputeren. Du kan nu trygt lukke denne fane eller lægge iPad'en fra dig.
+            </p>
+            <button type="button" id="ipadTryCloseTabBtn" class="btn btn-primary btn-sm">Luk fane</button>
+          </div>
+        </div>
+      `;
+      const cBtn = root.querySelector("#ipadTryCloseTabBtn");
+      if (cBtn) {
+        cBtn.onclick = () => {
+          window.close();
+          cBtn.textContent = "Du kan nu lukke fanen øverst i browseren";
+          cBtn.disabled = true;
+        };
+      }
       return;
     }
     const order = sessionDoc.athleteOrder || Object.keys(sessionDoc.athletesMap || {});
@@ -358,9 +509,17 @@ export async function initIpadHelperMode() {
     root.innerHTML = `
       <div class="ipad-unified-bar mb-10" style="background:#0b1c36;">
         <div class="ipad-unified-left">
-          <span class="ipad-sync-icon-badge st-online"><span class="sync-dot"></span><span>Live</span></span>
+          <span id="ipadLiveSyncPill" class="ipad-sync-icon-badge ${syncState === "online" ? "st-online" : syncState === "syncing" ? "st-syncing" : "st-offline"}"><span class="sync-dot"></span><span>${syncState === "online" ? "Synkroniseret" : syncState === "syncing" ? "Sender..." : "Offline (gemt lokalt)"}</span></span>
           <strong style="font-size:15px;">🛡️ ${esc(sessionDoc.title || "Politiprøve")}</strong>
           <span class="ipad-date-badge">📅 ${esc(sessionDoc.roundDate)}</span>
+        </div>
+        <div class="ipad-unified-right">
+          ${undoStack.length ? `
+            <button type="button" id="ipadUndoBtn" class="btn btn-secondary btn-sm" style="font-weight:800;background:#fef08a;color:#0b1c36;border-color:#eab308;" title="Fortryd: ${esc(undoStack[undoStack.length - 1].label)}">
+              ↩ Fortryd (${undoStack.length})
+            </button>
+          ` : ""}
+          <button type="button" id="ipadFinishCloseBtn" class="btn btn-danger btn-sm" style="font-weight:800;">🔒 Afslut &amp; Luk iPad</button>
         </div>
       </div>
 
@@ -435,7 +594,7 @@ export async function initIpadHelperMode() {
                     `).join("")}
                   </div>
                   <div class="flex-between">
-                    <span class="politi-grade-badge ${gradeCssClass(evalRes.agility.grade)}">Karakter: ${formatGrade(evalRes.agility.grade)}</span>
+                    <span class="politi-grade-badge politi-grade-hero ${gradeCssClass(evalRes.agility.grade)}">Karakter: ${formatGrade(evalRes.agility.grade)}</span>
                     ${evalRes.agility.nextHint ? `<span class="politi-next-hint">${esc(evalRes.agility.nextHint)}</span>` : ""}
                   </div>
                 ` : curEx.id === "longjump" ? `
@@ -447,9 +606,10 @@ export async function initIpadHelperMode() {
                       </div>
                     `).join("")}
                   </div>
+                  <div class="help-text mb-8">Rå længde: <strong class="mono">${evalRes.longjump.bestRawCm ?? "–"} cm</strong> → Vurderes som (5 cm nedr.): <strong class="mono">${evalRes.longjump.roundedCm ?? "–"} cm</strong></div>
                   <div class="flex-between">
-                    <span>Rå: <strong>${evalRes.longjump.bestRawCm ?? "–"} cm</strong> → Vurderes som: <strong>${evalRes.longjump.roundedCm ?? "–"} cm</strong></span>
-                    <span class="politi-grade-badge ${gradeCssClass(evalRes.longjump.grade)}">Karakter: ${formatGrade(evalRes.longjump.grade)}</span>
+                    <span class="politi-grade-badge politi-grade-hero ${gradeCssClass(evalRes.longjump.grade)}">Karakter: ${formatGrade(evalRes.longjump.grade)}</span>
+                    ${evalRes.longjump.nextHint ? `<span class="politi-next-hint ${evalRes.longjump.isMax ? "is-max" : evalRes.longjump.passed === false ? "is-need-pass" : ""}">${esc(evalRes.longjump.nextHint)}</span>` : ""}
                   </div>
                 ` : curEx.id === "pullups" ? `
                   <div class="form-field mb-12">
@@ -457,7 +617,7 @@ export async function initIpadHelperMode() {
                     <input type="number" step="1" min="0" inputmode="numeric" id="ipPullInp" class="ipad-input" value="${esc(curAth.politi?.pullupsReps ?? "")}" placeholder="antal" />
                   </div>
                   <div class="flex-between">
-                    <span class="politi-grade-badge ${gradeCssClass(evalRes.pullups.grade)}">Karakter: ${formatGrade(evalRes.pullups.grade)}</span>
+                    <span class="politi-grade-badge politi-grade-hero ${gradeCssClass(evalRes.pullups.grade)}">Karakter: ${formatGrade(evalRes.pullups.grade)}</span>
                     ${evalRes.pullups.nextHint ? `<span class="politi-next-hint">${esc(evalRes.pullups.nextHint)}</span>` : ""}
                   </div>
                 ` : curEx.id === "bench" ? `
@@ -477,7 +637,7 @@ export async function initIpadHelperMode() {
                     }).join("")}
                   </div>
                   <div class="flex-between">
-                    <span class="politi-grade-badge ${gradeCssClass(evalRes.bench.grade)}">Bedste karakter: ${formatGrade(evalRes.bench.grade)}</span>
+                    <span class="politi-grade-badge politi-grade-hero ${gradeCssClass(evalRes.bench.grade)}">Bedste karakter: ${formatGrade(evalRes.bench.grade)}</span>
                     ${evalRes.bench.nextHint ? `<span class="politi-next-hint">${esc(evalRes.bench.nextHint)}</span>` : ""}
                   </div>
                 ` : `
@@ -486,7 +646,7 @@ export async function initIpadHelperMode() {
                     <input type="text" id="ipRunInp" class="ipad-input" value="${esc(curAth.politi?.run2400Str ?? "")}" placeholder="f.eks. 10:45" />
                   </div>
                   <div class="flex-between">
-                    <span class="politi-grade-badge ${gradeCssClass(evalRes.run2400.grade)}">Karakter: ${formatGrade(evalRes.run2400.grade)}</span>
+                    <span class="politi-grade-badge politi-grade-hero ${gradeCssClass(evalRes.run2400.grade)}">Karakter: ${formatGrade(evalRes.run2400.grade)}</span>
                     ${evalRes.run2400.nextHint ? `<span class="politi-next-hint">${esc(evalRes.run2400.nextHint)}</span>` : ""}
                   </div>
                 `}
@@ -498,9 +658,44 @@ export async function initIpadHelperMode() {
     `;
 
     root.querySelectorAll("[data-stpick]").forEach((b) => { b.onclick = () => { localStationId = b.dataset.stpick; renderIpadUi(); }; });
+    const finBtn = root.querySelector("#ipadFinishCloseBtn");
+    if (finBtn) {
+      finBtn.onclick = async () => {
+        finBtn.disabled = true;
+        finBtn.textContent = "⏳ Synkroniserer...";
+        const flushed = await flushPendingNow();
+        if (!flushed) {
+          finBtn.disabled = false;
+          finBtn.textContent = "🔒 Afslut & Luk iPad";
+          alert("⚠️ Der er stadig ikke-synkroniserede ændringer (iPad'en er offline). Vent til status viser 'Synkroniseret', før du lukker.");
+          return;
+        }
+        if (!confirm("Alle data er synkroniseret til hovedcomputeren.\n\nVil du afslutte og lukke denne iPad-session nu?")) {
+          finBtn.disabled = false;
+          finBtn.textContent = "🔒 Afslut & Luk iPad";
+          return;
+        }
+        try {
+          await sdk.updateDoc(docRef, { status: "locked", updatedBy: "ipad", updatedAt: Date.now() });
+        } catch {}
+        closedLocally = true;
+        if (unsubIpadSnap) { try { unsubIpadSnap(); } catch {} }
+        renderIpadUi();
+      };
+    }
     root.querySelectorAll("[data-athpick]").forEach((b) => { b.onclick = () => { selectedAthId = b.dataset.athpick; renderIpadUi(); }; });
     const togGuideBtn = root.querySelector("#ipToggleGuideBtn");
     if (togGuideBtn) togGuideBtn.onclick = () => { showGuideDrawer = !showGuideDrawer; renderIpadUi(); };
+    const undoBtn = root.querySelector("#ipadUndoBtn");
+    if (undoBtn) {
+      undoBtn.onclick = () => {
+        const last = undoStack.pop();
+        if (last && typeof last.restore === "function") {
+          last.restore();
+          renderIpadUi();
+        }
+      };
+    }
     const agSwBtn = root.querySelector("#ipOpenAgSwBtn");
     if (agSwBtn && curAth) {
       agSwBtn.onclick = () => openAgilityStopwatchModal({
@@ -510,6 +705,12 @@ export async function initIpadHelperMode() {
         existingTrials: curAth.politi?.agilityTrials || ["", ""],
         onSaveTrial: (idx, sec) => {
           curAth.politi.agilityTrials = curAth.politi.agilityTrials || ["", ""];
+          const prevArr = [...curAth.politi.agilityTrials];
+          const targetAth = curAth;
+          pushUndo(`8-talsløb #${idx + 1} (${targetAth.name})`, () => {
+            targetAth.politi.agilityTrials = [...prevArr];
+            queuePatch(`athletesMap.${targetAth.athleteId}.politi.agilityTrials`, targetAth.politi.agilityTrials);
+          });
           curAth.politi.agilityTrials[idx] = sec;
           queuePatch(`athletesMap.${curAth.athleteId}.politi.agilityTrials`, curAth.politi.agilityTrials);
           renderIpadUi();
@@ -522,6 +723,20 @@ export async function initIpadHelperMode() {
         roster: roster.map((r) => ({ id: r.athleteId, name: r.name, sex: r.sex, existingSec: r.politi?.run2400Sec })),
         labSettings: { politiConfig: sessionDoc.politiConfig },
         onCommitResults: (results) => {
+          const prevSnap = results.map((res) => {
+            const t = sessionDoc.athletesMap?.[res.id];
+            return { id: res.id, prevSec: t?.politi?.run2400Sec ?? null, prevStr: t?.politi?.run2400Str ?? "" };
+          });
+          pushUndo(`2400 m Heat (${results.length} løbere)`, () => {
+            for (const p of prevSnap) {
+              const t = sessionDoc.athletesMap?.[p.id];
+              if (!t) continue;
+              t.politi.run2400Sec = p.prevSec;
+              t.politi.run2400Str = p.prevStr;
+              queuePatch(`athletesMap.${p.id}.politi.run2400Sec`, p.prevSec);
+              queuePatch(`athletesMap.${p.id}.politi.run2400Str`, p.prevStr);
+            }
+          });
           for (const res of results) {
             const target = sessionDoc.athletesMap?.[res.id];
             if (!target) continue;
@@ -541,6 +756,13 @@ export async function initIpadHelperMode() {
     const aid = curAth?.athleteId;
     root.querySelectorAll("[data-wset]").forEach((b) => {
       b.onclick = () => {
+        const prev = curAth.politi.warmupStatus || "";
+        if (prev === b.dataset.wset) return;
+        const tAth = curAth;
+        pushUndo(`Opvarmning (${tAth.name})`, () => {
+          tAth.politi.warmupStatus = prev;
+          queuePatch(`athletesMap.${tAth.athleteId}.politi.warmupStatus`, prev);
+        });
         curAth.politi.warmupStatus = b.dataset.wset;
         queuePatch(`athletesMap.${aid}.politi.warmupStatus`, curAth.politi.warmupStatus);
         renderIpadUi();
@@ -550,7 +772,16 @@ export async function initIpadHelperMode() {
       inp.onchange = () => {
         const i = Number(inp.dataset.idx);
         curAth.politi.agilityTrials = curAth.politi.agilityTrials || ["", ""];
-        curAth.politi.agilityTrials[i] = inp.value === "" ? "" : Number(inp.value.replace(",", "."));
+        const prevVal = curAth.politi.agilityTrials[i];
+        const nextVal = inp.value === "" ? "" : Number(inp.value.replace(",", "."));
+        if (!confirmOverwrite(prevVal, nextVal, `8-talsløb Forsøg #${i + 1} (${curAth.name})`)) { renderIpadUi(); return; }
+        const prevArr = [...curAth.politi.agilityTrials];
+        const tAth = curAth;
+        pushUndo(`8-talsløb #${i + 1} (${tAth.name})`, () => {
+          tAth.politi.agilityTrials = [...prevArr];
+          queuePatch(`athletesMap.${tAth.athleteId}.politi.agilityTrials`, tAth.politi.agilityTrials);
+        });
+        curAth.politi.agilityTrials[i] = nextVal;
         queuePatch(`athletesMap.${aid}.politi.agilityTrials`, curAth.politi.agilityTrials);
         renderIpadUi();
       };
@@ -559,7 +790,16 @@ export async function initIpadHelperMode() {
       inp.onchange = () => {
         const i = Number(inp.dataset.idx);
         curAth.politi.longjumpTrials = curAth.politi.longjumpTrials || ["", "", ""];
-        curAth.politi.longjumpTrials[i] = inp.value === "" ? "" : Math.round(Number(inp.value.replace(",", ".")));
+        const prevVal = curAth.politi.longjumpTrials[i];
+        const nextVal = inp.value === "" ? "" : Math.round(Number(inp.value.replace(",", ".")));
+        if (!confirmOverwrite(prevVal, nextVal, `Længdespring Forsøg #${i + 1} (${curAth.name})`)) { renderIpadUi(); return; }
+        const prevArr = [...curAth.politi.longjumpTrials];
+        const tAth = curAth;
+        pushUndo(`Længdespring #${i + 1} (${tAth.name})`, () => {
+          tAth.politi.longjumpTrials = [...prevArr];
+          queuePatch(`athletesMap.${tAth.athleteId}.politi.longjumpTrials`, tAth.politi.longjumpTrials);
+        });
+        curAth.politi.longjumpTrials[i] = nextVal;
         queuePatch(`athletesMap.${aid}.politi.longjumpTrials`, curAth.politi.longjumpTrials);
         renderIpadUi();
       };
@@ -567,7 +807,15 @@ export async function initIpadHelperMode() {
     const pullInp = root.querySelector("#ipPullInp");
     if (pullInp) {
       pullInp.onchange = () => {
-        curAth.politi.pullupsReps = pullInp.value === "" ? "" : Math.max(0, Math.round(Number(pullInp.value)));
+        const prevVal = curAth.politi.pullupsReps;
+        const nextVal = pullInp.value === "" ? "" : Math.max(0, Math.round(Number(pullInp.value)));
+        if (!confirmOverwrite(prevVal, nextVal, `Kropshævninger (${curAth.name})`)) { renderIpadUi(); return; }
+        const tAth = curAth;
+        pushUndo(`Kropshævninger (${tAth.name})`, () => {
+          tAth.politi.pullupsReps = prevVal;
+          queuePatch(`athletesMap.${tAth.athleteId}.politi.pullupsReps`, prevVal);
+        });
+        curAth.politi.pullupsReps = nextVal;
         queuePatch(`athletesMap.${aid}.politi.pullupsReps`, curAth.politi.pullupsReps);
         renderIpadUi();
       };
@@ -576,8 +824,18 @@ export async function initIpadHelperMode() {
       el.onchange = () => {
         const i = Number(el.dataset.idx);
         curAth.politi.benchAttempts = curAth.politi.benchAttempts || [{ kg: "", reps: "" }, { kg: "", reps: "" }];
-        if (el.classList.contains("ip-bk-sel")) curAth.politi.benchAttempts[i].kg = el.value === "" ? "" : Number(el.value);
-        else curAth.politi.benchAttempts[i].reps = el.value === "" ? "" : Math.min(12, Math.max(0, Math.round(Number(el.value))));
+        const isKg = el.classList.contains("ip-bk-sel");
+        const prevVal = isKg ? curAth.politi.benchAttempts[i].kg : curAth.politi.benchAttempts[i].reps;
+        const nextVal = el.value === "" ? "" : (isKg ? Number(el.value) : Math.min(12, Math.max(0, Math.round(Number(el.value)))));
+        if (!confirmOverwrite(prevVal, nextVal, `Bænkpres Forsøg #${i + 1} ${isKg ? "(kg)" : "(reps)"} (${curAth.name})`)) { renderIpadUi(); return; }
+        const prevSnap = JSON.parse(JSON.stringify(curAth.politi.benchAttempts));
+        const tAth = curAth;
+        pushUndo(`Bænkpres #${i + 1} (${tAth.name})`, () => {
+          tAth.politi.benchAttempts = JSON.parse(JSON.stringify(prevSnap));
+          queuePatch(`athletesMap.${tAth.athleteId}.politi.benchAttempts`, tAth.politi.benchAttempts);
+        });
+        if (isKg) curAth.politi.benchAttempts[i].kg = nextVal;
+        else curAth.politi.benchAttempts[i].reps = nextVal;
         queuePatch(`athletesMap.${aid}.politi.benchAttempts`, curAth.politi.benchAttempts);
         renderIpadUi();
       };
@@ -585,9 +843,20 @@ export async function initIpadHelperMode() {
     const runInp = root.querySelector("#ipRunInp");
     if (runInp) {
       runInp.onchange = () => {
+        const prevSec = curAth.politi.run2400Sec ?? null;
+        const prevStr = curAth.politi.run2400Str ?? "";
         const sec = parseMmSsToSeconds(runInp.value);
+        const nextStr = sec !== null ? formatSecondsToMmSs(sec) : runInp.value.trim();
+        if (!confirmOverwrite(prevStr, nextStr, `2400 m løb (${curAth.name})`)) { renderIpadUi(); return; }
+        const tAth = curAth;
+        pushUndo(`2400 m løb (${tAth.name})`, () => {
+          tAth.politi.run2400Sec = prevSec;
+          tAth.politi.run2400Str = prevStr;
+          queuePatch(`athletesMap.${tAth.athleteId}.politi.run2400Sec`, prevSec);
+          queuePatch(`athletesMap.${tAth.athleteId}.politi.run2400Str`, prevStr);
+        });
         curAth.politi.run2400Sec = sec;
-        curAth.politi.run2400Str = sec !== null ? formatSecondsToMmSs(sec) : runInp.value.trim();
+        curAth.politi.run2400Str = nextStr;
         queuePatch(`athletesMap.${aid}.politi.run2400Sec`, curAth.politi.run2400Sec);
         queuePatch(`athletesMap.${aid}.politi.run2400Str`, curAth.politi.run2400Str);
         renderIpadUi();
@@ -595,8 +864,12 @@ export async function initIpadHelperMode() {
     }
   };
 
-  sdk.onSnapshot(docRef, (snap) => {
+  unsubIpadSnap = sdk.onSnapshot(docRef, (snap) => {
     sessionDoc = snap.exists() ? snap.data() : null;
+    if (sessionDoc && sessionDoc.status !== "locked" && !hasSentHello) {
+      hasSentHello = true;
+      sdk.updateDoc(docRef, { ipadConnectedAt: Date.now(), updatedBy: "ipad" }).catch(() => {});
+    }
     if (sessionDoc?.initialStationId && !localStationId) localStationId = sessionDoc.initialStationId;
     if (!document.activeElement || document.activeElement.tagName !== "INPUT") renderIpadUi();
   });

@@ -8,10 +8,10 @@ import {
   parseMmSsToSeconds,
   formatSecondsToMmSs,
   normalizeSex
-} from "../politi-grading.js?v=3";
-import { recomputeTestSessionMetrics } from "../storage.js?v=3";
-import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=3";
-import { renderTesterComboHtml, wireTesterCombo } from "../tester-combo.js?v=3";
+} from "../politi-grading.js?v=12";
+import { recomputeTestSessionMetrics } from "../storage.js?v=12";
+import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=12";
+import { renderTesterComboHtml, wireTesterCombo } from "../tester-combo.js?v=12";
 
 function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -59,10 +59,11 @@ export function renderDataView({
     : "is-incomplete";
 
   const statusDetail = ev.overallStatus === "passed"
-    ? `Alle krav opfyldt: Opvarmning bestået, mindst 02 i alle 5 delprøver og samlet sum ${ev.gradeSum} (krav ≥ ${ev.minPassingSum}).`
-    : ev.failedParts.length
-    ? `Mangler krav på: ${ev.failedParts.join(" · ")}`
-    : `Afventer registrering på: ${ev.missingParts.join(", ")}`;
+    ? `Alle krav opfyldt: Alle 6/6 delprøver gennemført, min. 02 i alle 5 øvelser og samlet sum ${ev.gradeSum} (krav ≥ ${ev.minPassingSum}).`
+    : [
+        ev.failedParts.length ? `Mangler krav på: ${ev.failedParts.join(" · ")}` : "",
+        ev.missingParts.length ? `Ikke fuldført (${ev.completedCount}/6 — mangler: ${ev.missingParts.join(", ")})` : ""
+      ].filter(Boolean).join(" | ");
 
   const pullupsLabel = sex === "Kvinde"
     ? "Skråt liggende kropshævninger (Bodyrows — 90 cm bom / 40 cm plint)"

@@ -1,8 +1,8 @@
 // js/views/users-view.js — Deltageroversigt til Politi Test Lab
-import { DEFAULT_CATEGORIES, parseAthleteTags, tagMatchesFilterOrScope, syncTeamPlannedRoundsForAllTags } from "../storage.js?v=3";
-import { evaluatePolitiSession } from "../politi-grading.js?v=3";
-import { renderTagPickerHtml, wireTagPicker } from "../tag-picker.js?v=3";
-import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=3";
+import { DEFAULT_CATEGORIES, parseAthleteTags, tagMatchesFilterOrScope, syncTeamPlannedRoundsForAllTags } from "../storage.js?v=12";
+import { evaluatePolitiSession } from "../politi-grading.js?v=12";
+import { renderTagPickerHtml, wireTagPicker } from "../tag-picker.js?v=12";
+import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=12";
 
 let showArchivedMode = false;
 let userSearch = "";

@@ -1,6 +1,6 @@
 // js/views/overview-report-view.js — A4 Prøvebevis / Feedbackark (PDF & PNG) + Samlet Hold-eksport
-import { STATIC_DEFAULT_LOGO_CANDIDATES } from "../storage.js?v=3";
-import { evaluatePolitiSession, formatGrade, normalizeSex } from "../politi-grading.js?v=3";
+import { STATIC_DEFAULT_LOGO_CANDIDATES } from "../storage.js?v=12";
+import { evaluatePolitiSession, formatGrade, normalizeSex } from "../politi-grading.js?v=12";
 
 let excludedTestIds = new Set();
 
@@ -109,10 +109,11 @@ export function buildFeedbackSheetHtml({ state, athlete, testsToShow, logoSrc = 
             </strong>
             <div style="font-size:11.8px;margin-top:2px;color:#334155;">
               ${latestEv.overallStatus === "passed"
-                ? `Opvarmning bestået · min. 02 i alle 5 delprøver · sum ${latestEv.gradeSum} (krav ≥ ${latestEv.minPassingSum}).`
-                : latestEv.failedParts.length
-                ? `Mangler krav: ${esc(latestEv.failedParts.join(" · "))}`
-                : `Afventer: ${esc(latestEv.missingParts.join(", "))}`}
+                ? `Alle 6/6 delprøver gennemført · min. 02 i alle 5 øvelser · sum ${latestEv.gradeSum} (krav ≥ ${latestEv.minPassingSum}).`
+                : [
+                    latestEv.failedParts.length ? `Mangler krav: ${esc(latestEv.failedParts.join(" · "))}` : "",
+                    latestEv.missingParts.length ? `Ikke fuldført (${latestEv.completedCount}/6 — mangler: ${esc(latestEv.missingParts.join(", "))})` : ""
+                  ].filter(Boolean).join(" · ")}
             </div>
           </div>
           <div style="text-align:right;font-family:var(--font-mono);">

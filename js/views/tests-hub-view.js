@@ -8,17 +8,17 @@ import {
   parseMmSsToSeconds,
   formatSecondsToMmSs,
   normalizeSex
-} from "../politi-grading.js?v=3";
+} from "../politi-grading.js?v=12";
 import {
   createNewTestSession,
   recomputeTestSessionMetrics,
   upsertPlannedRoundOnTeam,
   removePlannedRoundFromTeam,
   normalizeNestedTagPath
-} from "../storage.js?v=3";
-import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=3";
-import { openBatchFeedbackModal } from "./overview-report-view.js?v=3";
-import { renderExerciseGuideHtml, openAgilityStopwatchModal, openRun2400HeatModal } from "../politi-timers.js?v=3";
+} from "../storage.js?v=12";
+import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=12";
+import { openBatchFeedbackModal } from "./overview-report-view.js?v=12";
+import { renderExerciseGuideHtml, openAgilityStopwatchModal, openRun2400HeatModal } from "../politi-timers.js?v=12";
 
 let selectedTeamId = "";
 let selectedRoundKey = "";

@@ -8360,3 +8360,161 @@ details.test-module-details[open] .tmc-closed-only-pills {
   background: #f0fdf4;
   border-color: #22c55e;
 }
+
+
+/* ==================== POLITI TEST LAB v9: FULLSCREEN HEAT, ZERO-LAG STOPWATCH & HERO GRADE ==================== */
+.politi-grade-badge.politi-grade-hero {
+  font-size: 16.5px;
+  min-width: 46px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 10px;
+  box-shadow: 0 2px 6px rgba(11, 28, 54, 0.16);
+}
+.politi-sw-ctrl-row {
+  display: grid;
+  grid-template-columns: 1fr 60px;
+  gap: 10px;
+  align-items: stretch;
+}
+.politi-sw-start-btn {
+  height: 62px;
+  font-size: 20px;
+  font-weight: 900;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.politi-sw-reset-sq {
+  width: 60px;
+  height: 62px;
+  padding: 0;
+  font-size: 24px;
+  font-weight: 900;
+  touch-action: manipulation;
+}
+.politi-heat-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: #edf2f8;
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+}
+.politi-heat-fs-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+.politi-heat-fs-head {
+  background: linear-gradient(135deg, #0b1c36 0%, #153466 100%);
+  color: #ffffff;
+  padding: 12px 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.politi-heat-fs-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 18px;
+}
+.politi-heat-fs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.politi-heat-fs-footer {
+  background: #ffffff;
+  border-top: 1.5px solid #cbd5e1;
+  padding: 10px 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+
+/* ==================== POLITI TEST LAB v11: 6-DOT MINI STATUS STRIP (•••••• | ●) ==================== */
+.politi-dots-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.politi-dots-sum {
+  min-width: 24px;
+  text-align: right;
+  font-size: 13px;
+  color: #0b1c36;
+}
+.politi-dots-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+}
+.pd-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+  cursor: help;
+}
+.pd-dot.is-pass {
+  background: #16a34a;
+  box-shadow: 0 0 0 1px rgba(22, 163, 74, 0.25);
+}
+.pd-dot.is-fail {
+  background: #dc2626;
+  box-shadow: 0 0 0 1px rgba(220, 38, 38, 0.25);
+}
+.pd-dot.is-miss {
+  background: #ffffff;
+  border: 1.5px dashed #94a3b8;
+}
+.pd-sep {
+  width: 1.5px;
+  height: 13px;
+  background: #94a3b8;
+  margin: 0 2px;
+  display: inline-block;
+}
+.pd-overall {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1;
+  cursor: help;
+}
+.pd-overall.is-pass {
+  background: #16a34a;
+  color: #ffffff;
+}
+.pd-overall.is-fail {
+  background: #dc2626;
+  color: #ffffff;
+}
+.pd-overall.is-inc {
+  background: #f59e0b;
+  color: #ffffff;
+}
