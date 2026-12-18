@@ -5,7 +5,7 @@ import {
   parseMmSsToSeconds,
   formatSecondsToMmSs,
   normalizeSex
-} from "./politi-grading.js?v=12";
+} from "./politi-grading.js?v=15";
 
 export const STORAGE_KEY = "politi_test_lab_state_v1";
 export const APP_ID = "politi-test-lab";
@@ -919,6 +919,11 @@ export function mergeSingleRemoteAthleteIntoLocal(localAth, remoteAth, { deleted
     changed = true;
   }
   localAth.tests = Array.isArray(localAth.tests) ? localAth.tests : [];
+  if (deletedTestIdsSet.size > 0 && !isLocalDirty) {
+    const beforeLen = localAth.tests.length;
+    localAth.tests = localAth.tests.filter((t) => !deletedTestIdsSet.has(String(t?.id)));
+    if (localAth.tests.length !== beforeLen) changed = true;
+  }
   for (const remT of remoteAth.tests || []) {
     if (!remT || deletedTestIdsSet.has(String(remT.id))) continue;
     const idx = localAth.tests.findIndex((t) => t.id === remT.id);
@@ -937,12 +942,12 @@ export function mergeSingleRemoteAthleteIntoLocal(localAth, remoteAth, { deleted
   return changed;
 }
 
-export function mergeRemoteLabSettingsIntoLocal(localSettings, remoteSync) {
+export function mergeRemoteLabSettingsIntoLocal(localSettings, remoteSync, deletedTeamIdsSet = new Set()) {
   if (!localSettings || !remoteSync) return false;
   let changed = false;
   if (Array.isArray(remoteSync.teams)) {
     for (const rTm of remoteSync.teams) {
-      if (!rTm?.name) continue;
+      if (!rTm?.name || (rTm.id && deletedTeamIdsSet.has(String(rTm.id)))) continue;
       const idx = (localSettings.teams || []).findIndex((t) => t.id === rTm.id);
       if (idx === -1) { localSettings.teams.push(JSON.parse(JSON.stringify(rTm))); changed = true; }
       else if ((Number(rTm.updatedAt) || 0) > (Number(localSettings.teams[idx].updatedAt) || 0)) {
@@ -950,6 +955,36 @@ export function mergeRemoteLabSettingsIntoLocal(localSettings, remoteSync) {
         changed = true;
       }
     }
+  }
+  if (remoteSync.politiConfig && typeof remoteSync.politiConfig === "object") {
+    const remAt = Number(remoteSync.politiConfigUpdatedAt) || 0;
+    const locAt = Number(localSettings.politiConfigUpdatedAt) || 0;
+    if (remAt > locAt) {
+      localSettings.politiConfig = {
+        ...JSON.parse(JSON.stringify(DEFAULT_POLITI_CONFIG)),
+        ...JSON.parse(JSON.stringify(remoteSync.politiConfig))
+      };
+      localSettings.politiConfigUpdatedAt = remAt;
+      changed = true;
+    }
+  }
+  if (Array.isArray(remoteSync.dismissedMergePairs)) {
+    const set = new Set(localSettings.dismissedMergePairs || []);
+    const before = set.size;
+    remoteSync.dismissedMergePairs.forEach((k) => { if (k) set.add(String(k)); });
+    if (set.size !== before) { localSettings.dismissedMergePairs = Array.from(set); changed = true; }
+  }
+  if (Array.isArray(remoteSync.doNotMergeIds)) {
+    const set = new Set(localSettings.doNotMergeIds || []);
+    const before = set.size;
+    remoteSync.doNotMergeIds.forEach((k) => { if (k) set.add(String(k)); });
+    if (set.size !== before) { localSettings.doNotMergeIds = Array.from(set); changed = true; }
+  }
+  if (Array.isArray(remoteSync.knownTesters)) {
+    const set = new Set(localSettings.knownTesters || []);
+    const before = set.size;
+    remoteSync.knownTesters.forEach((k) => { if (k) set.add(String(k)); });
+    if (set.size !== before) { localSettings.knownTesters = Array.from(set); changed = true; }
   }
   return changed;
 }

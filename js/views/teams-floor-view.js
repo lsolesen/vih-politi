@@ -11,16 +11,18 @@ import {
   splitNestedTagSegments,
   renameTagAcrossWorkspace,
   uid
-} from "../storage.js?v=12";
-import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=12";
-import { openBatchFeedbackModal } from "./overview-report-view.js?v=12";
+} from "../storage.js?v=15";
+import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=15";
+import { evaluatePolitiSession, formatGrade } from "../politi-grading.js?v=15";
+import { openBatchFeedbackModal } from "./overview-report-view.js?v=15";
 import {
   parseDelimitedCsvMatrix,
   extractRosterFromMatrix,
   findTeamMergeSuggestions,
   compareAthleteDobs,
-  normName
-} from "../roster-importer.js?v=12";
+  normName,
+  hasRealSurname
+} from "../roster-importer.js?v=15";
 
 const COLLAPSED_FOLDERS_KEY = "politi_test_lab_collapsed_team_folders_v1";
 const collapsedTeamFolders = new Set((() => {
@@ -43,6 +45,9 @@ let teamBannerMsg = "";
 let selectedTeamForMerge = "__all__";
 let manualKeepId = "";
 let manualMergeId = "";
+let mergeCategoryFilter = "high"; // "high" | "same_team" | "full_name" | "firstname_cross"
+let mergeSearchQuery = "";
+let showDismissedPairs = false;
 
 export function openTeamsMergeForTeam(teamId) {
   activeSubTab = "merge";
@@ -91,7 +96,32 @@ export function renderTeamsFloorView({
   const mergePool = selectedTeamForMerge === "__all__"
     ? allActive
     : (membersByTagLow.get(normalizeNestedTagPath(teams.find((t) => t.id === selectedTeamForMerge)?.tag || "").toLowerCase()) || []);
-  const mergeSuggestions = activeSubTab === "merge" ? findTeamMergeSuggestions(mergePool, { labSettings: state.labSettings }) : [];
+  const allMergeCandidates = activeSubTab === "merge"
+    ? findTeamMergeSuggestions(mergePool, {
+        labSettings: state.labSettings,
+        includeDismissed: showDismissedPairs,
+        includeFirstNameCrossTeam: true
+      })
+    : [];
+  const cntSameTeam = allMergeCandidates.filter((s) => s.matchCategory === "same_team" && !s.isDismissedPair).length;
+  const cntFullNameCross = allMergeCandidates.filter((s) => s.matchCategory === "full_name_cross_team" && !s.isDismissedPair).length;
+  const cntFirstNameCross = allMergeCandidates.filter((s) => s.matchCategory === "firstname_cross_team" && !s.isDismissedPair).length;
+  const cntHigh = cntSameTeam + cntFullNameCross;
+  const dismissedTotal = (state.labSettings?.dismissedMergePairs || []).length;
+
+  const mergeSuggestions = allMergeCandidates.filter((s) => {
+    if (!showDismissedPairs && s.isDismissedPair) return false;
+    if (mergeCategoryFilter === "high" && s.matchCategory === "firstname_cross_team") return false;
+    if (mergeCategoryFilter === "same_team" && s.matchCategory !== "same_team") return false;
+    if (mergeCategoryFilter === "full_name" && s.matchCategory !== "full_name_cross_team") return false;
+    if (mergeCategoryFilter === "firstname_cross" && s.matchCategory !== "firstname_cross_team") return false;
+    if (mergeSearchQuery) {
+      const q = mergeSearchQuery.toLowerCase();
+      const hay = `${s.keepAth.profile?.name || ""} ${s.keepAth.profile?.groupTag || ""} ${s.mergeAth.profile?.name || ""} ${s.mergeAth.profile?.groupTag || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
 
   const rerenderSelf = () => renderTeamsFloorView({ container, state, onMutate, onMergeAthletes, onOpenTeamParticipants, onJumpToTestsForTeam, onClosePage });
 
@@ -199,6 +229,48 @@ export function renderTeamsFloorView({
     }
   }
 
+  const renderMergePersonInfo = (ath, roleLabel) => {
+    const tags = (ath.profile?.tags || []).length ? ath.profile.tags : (ath.profile?.groupTag ? [ath.profile.groupTag] : []);
+    const sexTxt = ath.profile?.sex === "Kvinde" ? "♀ K" : "♂ M";
+    const tests = (ath.tests || []).filter((t) => !t.invalidTest).sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+    const testLines = tests.map((t) => {
+      const ev = evaluatePolitiSession(t, ath.profile?.sex, state.labSettings);
+      const parts = [];
+      if (ev.agility.bestSec !== null) parts.push(`8-tal ${ev.agility.bestSec.toFixed(2).replace(".", ",")}s`);
+      if (ev.longjump.bestRawCm !== null) parts.push(`Længde ${ev.longjump.bestRawCm}cm`);
+      if (ev.pullups.reps !== null) parts.push(`${ev.pullups.reps} reps`);
+      if (ev.bench.bestAttempt) parts.push(`Bænk ${ev.bench.bestAttempt.kg}×${ev.bench.bestAttempt.reps}`);
+      if (ev.run2400.seconds !== null) parts.push(`2400m ${ev.run2400.formatted}`);
+      const stIcon = ev.overallPassed ? "🟢" : ev.isComplete ? "🔴" : "⏳";
+      return `<div style="font-size:11.5px;color:#334155;margin-top:2px;">
+        <strong>${esc(t.roundLabel || t.name || t.date)}</strong>: ${stIcon} Sum <strong class="mono">${ev.gradeSum ?? "–"}</strong>
+        ${parts.length ? `<span class="help-text"> · ${esc(parts.join(" · "))}</span>` : ""}
+      </div>`;
+    }).join("");
+    return `
+      <div style="flex:1 1 280px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span style="font-size:10.5px;font-weight:800;text-transform:uppercase;color:#64748b;">${esc(roleLabel)}</span>
+          <strong style="font-size:13.5px;color:#0b1c36;">${esc(ath.profile?.name)}</strong>
+          <span class="badge badge-neutral" style="font-size:10.5px;">${sexTxt}</span>
+          ${tags.map((tg) => `<span class="badge badge-tag-pill" style="font-size:10.5px;">🏟️ ${esc(tg)}</span>`).join("")}
+          ${ath.profile?.dob ? `<span class="help-text" style="font-size:11px;">🎂 ${esc(ath.profile.dob)}</span>` : ""}
+        </div>
+        <div class="mt-4">
+          ${testLines || `<span class="help-text" style="font-size:11.5px;">Ingen prøver registreret endnu</span>`}
+        </div>
+      </div>
+    `;
+  };
+
+  const sortedMergePool = [...mergePool].sort((a, b) =>
+    String(a.profile?.name || "").localeCompare(String(b.profile?.name || ""), "da", { sensitivity: "base" })
+  );
+  const fmtOptLabel = (a) => {
+    const tg = (a.profile?.tags || [])[0] || a.profile?.groupTag || "Uden hold";
+    return `${a.profile?.name} — ${tg} (${a.tests?.length || 0} prøver)`;
+  };
+
   container.innerHTML = `
     <div class="sticky-hub-deck">
       <div class="sub-nav-bar sub-nav-2col hub-prominent-nav" style="margin-top:0;margin-bottom:8px;">
@@ -282,7 +354,7 @@ export function renderTeamsFloorView({
         <div class="card-header">
           <div>
             <h2>🔀 Flet dubletter / Merge deltagere</h2>
-            <p class="card-sub">Saml dublet-profiler så alle politiprøver og runder ligger samlet på én person.</p>
+            <p class="card-sub">Prioriterer <strong>samme hold</strong> og <strong>fornavn + efternavn</strong> øverst. Tilfældige fornavne-sammenfald på tværs af årgange er skjult som standard.</p>
           </div>
           <select id="mergeTeamSel" class="select-input" style="width:auto;min-width:200px;">
             <option value="__all__">Alle hold (${allActive.length})</option>
@@ -290,26 +362,75 @@ export function renderTeamsFloorView({
           </select>
         </div>
         <div class="card-body">
-          ${mergeSuggestions.length ? mergeSuggestions.map((s) => `
-            <div class="merge-sug-card mb-8">
-              <div>
-                <strong>${esc(s.keepAth.profile?.name)}</strong> ← <strong>${esc(s.mergeAth.profile?.name)}</strong>
-                <span class="badge badge-warning" style="margin-left:6px;">${esc(s.reason)}</span>
-              </div>
-              <button type="button" class="btn btn-primary btn-sm exec-merge-btn" data-keep="${esc(s.keepAth.id)}" data-merge="${esc(s.mergeAth.id)}">🔀 Flet sammen</button>
+          <div class="flex-between mb-12" style="flex-wrap:wrap;gap:10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:8px 12px;">
+            <div class="filter-chip-bar" style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="filter-chip ${mergeCategoryFilter === "high" ? "active" : ""}" data-mcat="high" title="Viser kun stærke kandidater: samme hold eller fuldt fornavn+efternavn">
+                ⭐ Sandsynlige (${cntHigh})
+              </button>
+              <button type="button" class="filter-chip ${mergeCategoryFilter === "same_team" ? "active" : ""}" data-mcat="same_team">
+                🏟️ Samme hold (${cntSameTeam})
+              </button>
+              <button type="button" class="filter-chip ${mergeCategoryFilter === "full_name" ? "active" : ""}" data-mcat="full_name">
+                👤 Fornavn + efternavn (${cntFullNameCross})
+              </button>
+              <button type="button" class="filter-chip ${mergeCategoryFilter === "firstname_cross" ? "active" : ""}" data-mcat="firstname_cross" title="Personer på forskellige hold som kun har samme fornavn (ofte 2 forskellige personer)">
+                ⚠️ Kun fornavn på tværs af hold (${cntFirstNameCross})
+              </button>
             </div>
-          `).join("") : `<p class="help-text mb-12">Ingen automatiske dublet-forslag fundet.</p>`}
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <input id="mergeSearchInp" type="search" class="text-input" style="width:190px;height:31px;font-size:12.5px;" placeholder="Søg navn eller hold..." value="${esc(mergeSearchQuery)}" />
+              ${dismissedTotal > 0 ? `
+                <label class="checkbox-inline" style="font-size:12px;font-weight:700;">
+                  <input type="checkbox" id="showDismissedMergeChk" ${showDismissedPairs ? "checked" : ""} />
+                  <span>Vis afviste (${dismissedTotal})</span>
+                </label>
+              ` : ""}
+            </div>
+          </div>
+
+          ${mergeSuggestions.length ? mergeSuggestions.map((s) => `
+            <div class="merge-sug-card mb-10" style="flex-direction:column;align-items:stretch;gap:8px;padding:10px 12px;${s.isDismissedPair ? "opacity:0.68;border-style:dashed;" : ""}">
+              <div class="flex-between" style="flex-wrap:wrap;gap:8px;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span class="badge ${esc(s.badgeTone || "badge-warning")}">${esc(s.reason)}</span>
+                  ${s.dobBadge ? `<span class="badge badge-neutral">${esc(s.dobBadge)}</span>` : ""}
+                  ${s.isDismissedPair ? `<span class="badge badge-neutral">Afvist par</span>` : ""}
+                </div>
+                <div class="btn-group">
+                  ${s.isDismissedPair
+                    ? `<button type="button" class="btn btn-secondary btn-xs undismiss-merge-btn" data-pairkey="${esc(s.pairKey)}">↩ Fortryd afvisning</button>`
+                    : `<button type="button" class="btn btn-ghost btn-xs dismiss-merge-btn" data-pairkey="${esc(s.pairKey)}" title="Skjul dette par fremover (to forskellige personer)">✕ Ikke samme</button>`
+                  }
+                  <button type="button" class="btn btn-primary btn-sm exec-merge-btn" data-keep="${esc(s.keepAth.id)}" data-merge="${esc(s.mergeAth.id)}">🔀 Flet sammen</button>
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:stretch;">
+                ${renderMergePersonInfo(s.keepAth, "Beholder")}
+                <div style="display:flex;align-items:center;justify-content:center;font-weight:900;color:#64748b;padding:0 2px;">←</div>
+                ${renderMergePersonInfo(s.mergeAth, "Flettes ind")}
+              </div>
+            </div>
+          `).join("") : `
+            <div style="padding:14px 16px;border-radius:10px;background:#f8fafc;border:1px dashed #cbd5e1;" class="mb-12">
+              <strong style="font-size:13px;color:#0f2b5c;">✓ Ingen sandsynlige dubletter i dette filter</strong>
+              <div class="help-text mt-4">
+                ${mergeCategoryFilter === "high" && cntFirstNameCross > 0
+                  ? `Der er ${cntFirstNameCross} par med kun samme fornavn på tværs af forskellige årgange — klik på <strong>⚠️ Kun fornavn på tværs af hold (${cntFirstNameCross})</strong> ovenfor, hvis du vil gennemse dem.`
+                  : "Prøv evt. et andet filter eller brug manuel fletning nedenfor."}
+              </div>
+            </div>
+          `}
 
           <div class="divider"></div>
           <h3 style="font-size:13.5px;">Manuel fletning</h3>
           <div class="grid-2col mb-10">
             <select id="manKeepSel" class="select-input">
               <option value="">1. Behold hovedprofil...</option>
-              ${mergePool.map((a) => `<option value="${esc(a.id)}" ${manualKeepId === a.id ? "selected" : ""}>${esc(a.profile?.name)} (${a.tests?.length || 0} prøver)</option>`).join("")}
+              ${sortedMergePool.map((a) => `<option value="${esc(a.id)}" ${manualKeepId === a.id ? "selected" : ""}>${esc(fmtOptLabel(a))}</option>`).join("")}
             </select>
             <select id="manMergeSel" class="select-input">
               <option value="">2. Flet ind fra...</option>
-              ${mergePool.filter((a) => a.id !== manualKeepId).map((a) => `<option value="${esc(a.id)}" ${manualMergeId === a.id ? "selected" : ""}>${esc(a.profile?.name)} (${a.tests?.length || 0} prøver)</option>`).join("")}
+              ${sortedMergePool.filter((a) => a.id !== manualKeepId).map((a) => `<option value="${esc(a.id)}" ${manualMergeId === a.id ? "selected" : ""}>${esc(fmtOptLabel(a))}</option>`).join("")}
             </select>
           </div>
           <button type="button" id="execManMergeBtn" class="btn btn-primary btn-sm" ${manualKeepId && manualMergeId && manualKeepId !== manualMergeId ? "" : "disabled"}>🔀 Flet valgte 2 profiler</button>
@@ -461,7 +582,18 @@ export function renderTeamsFloorView({
           const defCat = teamCategoryToDefaultAthleteCategory(getEffectiveTeamCategory(impTm));
           const touched = [];
           for (const row of csvPreviewRows) {
-            const ex = (state.athletes || []).find((a) => normName(a.profile?.name) === normName(row.name) && compareAthleteDobs(row.dob, a.profile?.dob).status !== "different");
+            const impTagNorm = normalizeNestedTagPath(impTm.tag).toLowerCase();
+            const ex = (state.athletes || []).find((a) => {
+              if (a.profile?.archived) return false;
+              if (normName(a.profile?.name) !== normName(row.name)) return false;
+              const dobCmp = compareAthleteDobs(row.dob, a.profile?.dob);
+              if (dobCmp.status === "different") return false;
+              const onSameTeam = (a.profile?.tags || []).some((t) => normalizeNestedTagPath(t).toLowerCase() === impTagNorm);
+              if (onSameTeam) return true;
+              if (dobCmp.status === "exact_match") return true;
+              // På tværs af forskellige hold må der KUN auto-kobles hvis navnet har både fornavn + rigtigt efternavn!
+              return hasRealSurname(row.name);
+            });
             if (ex) {
               ex.profile.tags = Array.from(new Set([...(ex.profile.tags || []), impTm.tag]));
               ex.profile.groupTag = ex.profile.tags.join(", ");
@@ -494,10 +626,33 @@ export function renderTeamsFloorView({
     }
   } else {
     container.querySelector("#mergeTeamSel").onchange = (e) => { selectedTeamForMerge = e.target.value; rerenderSelf(); };
+    container.querySelectorAll("[data-mcat]").forEach((b) => {
+      b.onclick = () => { mergeCategoryFilter = b.dataset.mcat; rerenderSelf(); };
+    });
+    const mSrch = container.querySelector("#mergeSearchInp");
+    if (mSrch) mSrch.oninput = (e) => { mergeSearchQuery = e.target.value; rerenderSelf(); };
+    const dismChk = container.querySelector("#showDismissedMergeChk");
+    if (dismChk) dismChk.onchange = (e) => { showDismissedPairs = e.target.checked; rerenderSelf(); };
+    container.querySelectorAll(".undismiss-merge-btn").forEach((b) => {
+      b.onclick = () => {
+        const pk = b.dataset.pairkey;
+        state.labSettings.dismissedMergePairs = (state.labSettings.dismissedMergePairs || []).filter((x) => x !== pk);
+        onMutate({ syncMeta: true, rerender: true });
+      };
+    });
     container.querySelector("#manKeepSel").onchange = (e) => { manualKeepId = e.target.value; rerenderSelf(); };
     container.querySelector("#manMergeSel").onchange = (e) => { manualMergeId = e.target.value; rerenderSelf(); };
     container.querySelectorAll(".exec-merge-btn").forEach((b) => {
       b.onclick = () => onMergeAthletes && onMergeAthletes(b.dataset.keep, b.dataset.merge);
+    });
+    container.querySelectorAll(".dismiss-merge-btn").forEach((b) => {
+      b.onclick = () => {
+        const pk = b.dataset.pairkey;
+        if (!pk) return;
+        state.labSettings.dismissedMergePairs = state.labSettings.dismissedMergePairs || [];
+        if (!state.labSettings.dismissedMergePairs.includes(pk)) state.labSettings.dismissedMergePairs.push(pk);
+        onMutate({ syncMeta: true, rerender: true });
+      };
     });
     const mBtn = container.querySelector("#execManMergeBtn");
     if (mBtn) mBtn.onclick = () => { if (manualKeepId && manualMergeId && onMergeAthletes) { const k = manualKeepId, m = manualMergeId; manualMergeId = ""; onMergeAthletes(k, m); } };

@@ -8,9 +8,9 @@ import {
   gradeCssClass,
   formatSecondsToMmSs,
   normalizeSex
-} from "../politi-grading.js?v=12";
-import { parseAthleteTags, tagMatchesFilterOrScope } from "../storage.js?v=12";
-import { renderTagPickerHtml, wireTagPicker } from "../tag-picker.js?v=12";
+} from "../politi-grading.js?v=15";
+import { parseAthleteTags, tagMatchesFilterOrScope } from "../storage.js?v=15";
+import { renderTagPickerHtml, wireTagPicker } from "../tag-picker.js?v=15";
 
 let activeSubTab = "progress"; // 'progress' | 'status' | 'topscorers'
 let filterTag = "";

@@ -1,6 +1,6 @@
 // js/views/overview-report-view.js — A4 Prøvebevis / Feedbackark (PDF & PNG) + Samlet Hold-eksport
-import { STATIC_DEFAULT_LOGO_CANDIDATES } from "../storage.js?v=12";
-import { evaluatePolitiSession, formatGrade, normalizeSex } from "../politi-grading.js?v=12";
+import { STATIC_DEFAULT_LOGO_CANDIDATES } from "../storage.js?v=15";
+import { evaluatePolitiSession, formatGrade, normalizeSex } from "../politi-grading.js?v=15";
 
 let excludedTestIds = new Set();
 

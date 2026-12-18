@@ -1,38 +1,38 @@
 // sw.js — Offline-kompatibel PWA Service Worker til Politi Test Lab (v1)
-const APP_VERSION = "v12";
+const APP_VERSION = "v15";
 const CACHE_PREFIX = "politi-test-lab-";
-const CACHE_NAME = "politi-test-lab-v12";
+const CACHE_NAME = "politi-test-lab-v15";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
   "./manifest.json",
   "./assets/pwa-icon.svg",
   "./assets/logo.svg",
-  "./css/base.css?v=12",
-  "./css/layout.css?v=12",
-  "./css/components.css?v=12",
-  "./css/charts.css?v=12",
-  "./css/feedback-print.css?v=12",
-  "./js/app.js?v=12",
-  "./js/politi-grading.js?v=12",
-  "./js/politi-timers.js?v=12",
-  "./js/storage.js?v=12",
-  "./js/charts-svg.js?v=12",
-  "./js/cloud-sync.js?v=12",
-  "./js/ipad-helper.js?v=12",
-  "./js/focus-guard.js?v=12",
-  "./js/qr-svg.js?v=12",
-  "./js/dnd-sortable.js?v=12",
-  "./js/roster-importer.js?v=12",
-  "./js/tester-combo.js?v=12",
-  "./js/tag-picker.js?v=12",
-  "./js/views/data-view.js?v=12",
-  "./js/views/profile-view.js?v=12",
-  "./js/views/overview-report-view.js?v=12",
-  "./js/views/teams-floor-view.js?v=12",
-  "./js/views/lab-analytics-view.js?v=12",
-  "./js/views/tests-hub-view.js?v=12",
-  "./js/views/users-view.js?v=12"
+  "./css/base.css?v=15",
+  "./css/layout.css?v=15",
+  "./css/components.css?v=15",
+  "./css/charts.css?v=15",
+  "./css/feedback-print.css?v=15",
+  "./js/app.js?v=15",
+  "./js/politi-grading.js?v=15",
+  "./js/politi-timers.js?v=15",
+  "./js/storage.js?v=15",
+  "./js/charts-svg.js?v=15",
+  "./js/cloud-sync.js?v=15",
+  "./js/ipad-helper.js?v=15",
+  "./js/focus-guard.js?v=15",
+  "./js/qr-svg.js?v=15",
+  "./js/dnd-sortable.js?v=15",
+  "./js/roster-importer.js?v=15",
+  "./js/tester-combo.js?v=15",
+  "./js/tag-picker.js?v=15",
+  "./js/views/data-view.js?v=15",
+  "./js/views/profile-view.js?v=15",
+  "./js/views/overview-report-view.js?v=15",
+  "./js/views/teams-floor-view.js?v=15",
+  "./js/views/lab-analytics-view.js?v=15",
+  "./js/views/tests-hub-view.js?v=15",
+  "./js/views/users-view.js?v=15"
 ];
 
 function isCacheableStaticCdn(url) {

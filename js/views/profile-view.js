@@ -1,5 +1,5 @@
 // js/views/profile-view.js — Udvikling & Træningsmål på tværs af politiprøver
-import { evaluatePolitiSession, formatGrade, gradeCssClass, normalizeSex } from "../politi-grading.js?v=12";
+import { evaluatePolitiSession, formatGrade, gradeCssClass, normalizeSex } from "../politi-grading.js?v=15";
 
 function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

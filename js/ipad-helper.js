@@ -1,6 +1,6 @@
 // js/ipad-helper.js — Politi Test Lab Multi-Station iPad QR (politi_live_captures)
-import { generateQrSvg } from "./qr-svg.js?v=12";
-import { getFirestoreForLiveCapture } from "./cloud-sync.js?v=12";
+import { generateQrSvg } from "./qr-svg.js?v=15";
+import { getFirestoreForLiveCapture } from "./cloud-sync.js?v=15";
 import {
   POLITI_EXERCISES,
   DEFAULT_POLITI_CONFIG,
@@ -11,9 +11,9 @@ import {
   formatSecondsToMmSs,
   floorTo5Cm,
   normalizeSex
-} from "./politi-grading.js?v=12";
-import { createNewTestSession, recomputeTestSessionMetrics } from "./storage.js?v=12";
-import { renderExerciseGuideHtml, openAgilityStopwatchModal, openRun2400HeatModal } from "./politi-timers.js?v=12";
+} from "./politi-grading.js?v=15";
+import { createNewTestSession, recomputeTestSessionMetrics } from "./storage.js?v=15";
+import { renderExerciseGuideHtml, openAgilityStopwatchModal, openRun2400HeatModal } from "./politi-timers.js?v=15";
 
 export const LIVE_COLLECTION = "politi_live_captures";
 const IPAD_BACKUPS_KEY = "politi_test_lab_ipad_local_backups_v1";
@@ -863,6 +863,12 @@ export async function initIpadHelperMode() {
       };
     }
   };
+
+  window.addEventListener("online", () => { void flushPendingNow(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") void flushPendingNow();
+  });
+  window.addEventListener("pagehide", () => { void flushPendingNow(); });
 
   unsubIpadSnap = sdk.onSnapshot(docRef, (snap) => {
     sessionDoc = snap.exists() ? snap.data() : null;

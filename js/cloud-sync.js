@@ -626,11 +626,9 @@ function serializeMetaForCloud(state) {
     schemaVersion: 1,
     updatedAt: Date.now(),
     labSettingsSync: {
-      disciplines: state.labSettings?.disciplines || [],
       teams: state.labSettings?.teams || [],
-      customTestModules: state.labSettings?.customTestModules || [],
-      knownEquipmentByCat: state.labSettings?.knownEquipmentByCat || {},
-      defaultEquipmentByModule: state.labSettings?.defaultEquipmentByModule || {},
+      politiConfig: state.labSettings?.politiConfig || null,
+      politiConfigUpdatedAt: state.labSettings?.politiConfigUpdatedAt || 0,
       knownTesters: state.labSettings?.knownTesters || [],
       lastTester: state.labSettings?.lastTester || "",
       knownTeamCategories: state.labSettings?.knownTeamCategories || [],

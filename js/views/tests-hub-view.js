@@ -8,17 +8,18 @@ import {
   parseMmSsToSeconds,
   formatSecondsToMmSs,
   normalizeSex
-} from "../politi-grading.js?v=12";
+} from "../politi-grading.js?v=15";
 import {
   createNewTestSession,
   recomputeTestSessionMetrics,
   upsertPlannedRoundOnTeam,
   removePlannedRoundFromTeam,
-  normalizeNestedTagPath
-} from "../storage.js?v=12";
-import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=12";
-import { openBatchFeedbackModal } from "./overview-report-view.js?v=12";
-import { renderExerciseGuideHtml, openAgilityStopwatchModal, openRun2400HeatModal } from "../politi-timers.js?v=12";
+  normalizeNestedTagPath,
+  uid
+} from "../storage.js?v=15";
+import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=15";
+import { openBatchFeedbackModal } from "./overview-report-view.js?v=15";
+import { renderExerciseGuideHtml, openAgilityStopwatchModal, openRun2400HeatModal } from "../politi-timers.js?v=15";
 
 let selectedTeamId = "";
 let selectedRoundKey = "";
@@ -319,13 +320,33 @@ export function renderTestsHubView({
   const delRBtn = container.querySelector("#thDelRoundBtn");
   if (delRBtn && activeRound && activeTeam) {
     delRBtn.onclick = () => {
-      if (!confirm(`Slet testrunden "${activeRound.roundLabel}" fra holdet?`)) return;
-      removePlannedRoundFromTeam(activeTeam, activeRound.key);
+      if (!confirm(`Flyt testrunden "${activeRound.roundLabel}" og dens prøver til papirkurven? (Kan gendannes under ⚙️ Indstillinger → 🗑️ Papirkurv)`)) return;
+      const removedPr = removePlannedRoundFromTeam(activeTeam, activeRound.key);
+      state.deletedIds = state.deletedIds || { athletes: [], tests: [], teams: [], plannedRounds: [] };
+      if (removedPr?.id && !state.deletedIds.plannedRounds.includes(removedPr.id)) {
+        state.deletedIds.plannedRounds.push(removedPr.id);
+      }
+      state.trash = state.trash || { athletes: [], tests: [], rounds: [] };
       const touched = [];
       for (const a of teamMembers) {
-        const before = (a.tests || []).length;
-        a.tests = (a.tests || []).filter((t) => (t.roundLabel || t.name || "").trim().toLowerCase() !== activeRound.key);
-        if (a.tests.length !== before) { a.updatedAt = Date.now(); touched.push(a); }
+        const toRemove = (a.tests || []).filter((t) => (t.roundLabel || t.name || "").trim().toLowerCase() === activeRound.key);
+        if (toRemove.length) {
+          for (const remT of toRemove) {
+            state.trash.tests.unshift({
+              trashId: uid("tr_rtst"),
+              deletedAt: Date.now(),
+              athleteId: a.id,
+              athleteName: a.profile?.name || "Deltager",
+              test: remT
+            });
+            if (remT.id && !state.deletedIds.tests.includes(remT.id)) {
+              state.deletedIds.tests.push(remT.id);
+            }
+          }
+          a.tests = (a.tests || []).filter((t) => (t.roundLabel || t.name || "").trim().toLowerCase() !== activeRound.key);
+          a.updatedAt = Date.now();
+          touched.push(a);
+        }
       }
       selectedRoundKey = "";
       onMutate({ athletes: touched, syncMeta: true, rerender: true });

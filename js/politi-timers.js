@@ -8,7 +8,7 @@ import {
   gradeCssClass,
   formatSecondsToMmSs,
   normalizeSex
-} from "./politi-grading.js?v=12";
+} from "./politi-grading.js?v=15";
 
 const HEAT_STORAGE_KEY = "politi_test_lab_active_heat_v1";
 const AGILITY_SW_KEY = "politi_test_lab_active_agility_sw_v1";

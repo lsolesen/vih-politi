@@ -8,10 +8,10 @@ import {
   parseMmSsToSeconds,
   formatSecondsToMmSs,
   normalizeSex
-} from "../politi-grading.js?v=12";
-import { recomputeTestSessionMetrics } from "../storage.js?v=12";
-import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=12";
-import { renderTesterComboHtml, wireTesterCombo } from "../tester-combo.js?v=12";
+} from "../politi-grading.js?v=15";
+import { recomputeTestSessionMetrics } from "../storage.js?v=15";
+import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=15";
+import { renderTesterComboHtml, wireTesterCombo } from "../tester-combo.js?v=15";
 
 function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

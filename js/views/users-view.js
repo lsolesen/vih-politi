@@ -1,13 +1,14 @@
 // js/views/users-view.js — Deltageroversigt til Politi Test Lab
-import { DEFAULT_CATEGORIES, parseAthleteTags, tagMatchesFilterOrScope, syncTeamPlannedRoundsForAllTags } from "../storage.js?v=12";
-import { evaluatePolitiSession } from "../politi-grading.js?v=12";
-import { renderTagPickerHtml, wireTagPicker } from "../tag-picker.js?v=12";
-import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=12";
+import { DEFAULT_CATEGORIES, parseAthleteTags, tagMatchesFilterOrScope, syncTeamPlannedRoundsForAllTags } from "../storage.js?v=15";
+import { evaluatePolitiSession } from "../politi-grading.js?v=15";
+import { renderTagPickerHtml, wireTagPicker } from "../tag-picker.js?v=15";
+import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=15";
 
 let showArchivedMode = false;
 let userSearch = "";
 let userGroupFilter = "";
 let userSexFilter = "";
+let userSortMode = "name_asc"; // "name_asc" | "name_desc" | "sum_desc" | "recent"
 
 export function setUsersViewTeamFilter(teamTag) {
   showArchivedMode = false;
@@ -42,6 +43,31 @@ export function renderUsersView({
     return true;
   });
 
+  const getLatestSum = (a) => {
+    const valid = (a.tests || []).filter((t) => !t.invalidTest);
+    const last = valid[valid.length - 1];
+    if (!last) return -999;
+    const ev = evaluatePolitiSession(last, a.profile.sex, state.labSettings);
+    return ev?.gradeSum ?? -999;
+  };
+
+  filtered.sort((a, b) => {
+    const na = String(a.profile?.name || "").trim();
+    const nb = String(b.profile?.name || "").trim();
+    if (userSortMode === "name_desc") return nb.localeCompare(na, "da", { sensitivity: "base" });
+    if (userSortMode === "sum_desc") {
+      const diff = getLatestSum(b) - getLatestSum(a);
+      if (diff !== 0) return diff;
+      return na.localeCompare(nb, "da", { sensitivity: "base" });
+    }
+    if (userSortMode === "recent") {
+      const diff = (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+      if (diff !== 0) return diff;
+      return na.localeCompare(nb, "da", { sensitivity: "base" });
+    }
+    return na.localeCompare(nb, "da", { sensitivity: "base" });
+  });
+
   const allTags = Array.from(new Set([
     ...(state.labSettings?.teams || []).map((t) => t.tag),
     ...(state.labSettings?.knownGroups || [])
@@ -63,6 +89,12 @@ export function renderUsersView({
             <option value="">Alle køn</option>
             <option value="Mand" ${userSexFilter === "Mand" ? "selected" : ""}>♂ Mand</option>
             <option value="Kvinde" ${userSexFilter === "Kvinde" ? "selected" : ""}>♀ Kvinde</option>
+          </select>
+          <select id="uvSortSel" class="select-input hub-sel-sm" title="Sortér deltagerlisten">
+            <option value="name_asc" ${userSortMode === "name_asc" ? "selected" : ""}>🔤 Navn (A–Å)</option>
+            <option value="name_desc" ${userSortMode === "name_desc" ? "selected" : ""}>🔤 Navn (Å–A)</option>
+            <option value="sum_desc" ${userSortMode === "sum_desc" ? "selected" : ""}>🏆 Højeste sum</option>
+            <option value="recent" ${userSortMode === "recent" ? "selected" : ""}>📅 Senest opdateret</option>
           </select>
           <div class="hub-filter-right">
             <button type="button" id="uvCloseBtn" class="btn btn-ghost btn-xs hub-close-x">✕</button>
@@ -101,6 +133,7 @@ export function renderUsersView({
   container.querySelector("#uvArchBtn").onclick = () => { showArchivedMode = true; rerenderSelf(); };
   container.querySelector("#uvSearchInp").oninput = (e) => { userSearch = e.target.value; rerenderSelf(); };
   container.querySelector("#uvSexSel").onchange = (e) => { userSexFilter = e.target.value; rerenderSelf(); };
+  container.querySelector("#uvSortSel").onchange = (e) => { userSortMode = e.target.value; rerenderSelf(); };
   container.querySelector("#uvCloseBtn").onclick = () => onClosePage && onClosePage();
   wireTagPicker({ container, id: "uvGroupSel", tags: allTags, value: userGroupFilter, allLabel: "🏟️ Alle hold", onChange: (v) => { userGroupFilter = v; rerenderSelf(); } });
 

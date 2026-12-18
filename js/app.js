@@ -26,8 +26,8 @@ import {
   mergeRemoteLabSettingsIntoLocal,
   syncTeamPlannedRoundsForAllTags,
   uid
-} from "./storage.js?v=12";
-import { installGlobalFocusGuard } from "./focus-guard.js?v=12";
+} from "./storage.js?v=15";
+import { installGlobalFocusGuard } from "./focus-guard.js?v=15";
 import {
   loadCloudConfig,
   saveCloudConfig,
@@ -45,23 +45,23 @@ import {
   unmarkAthleteDeleted,
   signInWithGoogle,
   signOutFromGoogle
-} from "./cloud-sync.js?v=12";
+} from "./cloud-sync.js?v=15";
 import {
   isIpadHelperMode,
   initIpadHelperMode,
   openHostIpadQrModal,
   cleanupExpiredLiveCaptures,
   buildFirestoreSecurityRulesSnippet
-} from "./ipad-helper.js?v=12";
-import { DEFAULT_POLITI_CONFIG, formatSecondsToMmSs, parseMmSsToSeconds } from "./politi-grading.js?v=12";
-import { renderDataView } from "./views/data-view.js?v=12";
-import { renderProfileView } from "./views/profile-view.js?v=12";
-import { renderOverviewReportView } from "./views/overview-report-view.js?v=12";
-import { renderTeamsFloorView, openTeamsMergeForTeam, openTeamImportDrawer } from "./views/teams-floor-view.js?v=12";
-import { mergeAthletesInState } from "./roster-importer.js?v=12";
-import { renderLabAnalyticsView } from "./views/lab-analytics-view.js?v=12";
-import { renderTestsHubView, setTestsHubActiveTeam } from "./views/tests-hub-view.js?v=12";
-import { renderUsersView, setUsersViewTeamFilter, clearUsersFromTeamsFlag } from "./views/users-view.js?v=12";
+} from "./ipad-helper.js?v=15";
+import { DEFAULT_POLITI_CONFIG, formatSecondsToMmSs, parseMmSsToSeconds } from "./politi-grading.js?v=15";
+import { renderDataView } from "./views/data-view.js?v=15";
+import { renderProfileView } from "./views/profile-view.js?v=15";
+import { renderOverviewReportView } from "./views/overview-report-view.js?v=15";
+import { renderTeamsFloorView, openTeamsMergeForTeam, openTeamImportDrawer } from "./views/teams-floor-view.js?v=15";
+import { mergeAthletesInState } from "./roster-importer.js?v=15";
+import { renderLabAnalyticsView } from "./views/lab-analytics-view.js?v=15";
+import { renderTestsHubView, setTestsHubActiveTeam } from "./views/tests-hub-view.js?v=15";
+import { renderUsersView, setUsersViewTeamFilter, clearUsersFromTeamsFlag } from "./views/users-view.js?v=15";
 
 function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -70,7 +70,7 @@ function esc(s) {
 const NAV_PERSIST_KEY = "politi_test_lab_active_nav_v1";
 const RECENT_ATHLETES_KEY = "politi_test_lab_recent_athletes_v1";
 const APP_UPDATED_FLAG_KEY = "politi_test_lab_app_updated_flag";
-const CURRENT_APP_VERSION = "v12";
+const CURRENT_APP_VERSION = "v15";
 
 function readRecentViewedMap() {
   try { return JSON.parse(localStorage.getItem(RECENT_ATHLETES_KEY) || "{}"); } catch { return {}; }
@@ -228,6 +228,8 @@ function renderTestTabs(athlete, activeTest) {
       const idx = athlete.tests.findIndex((x) => x.id === del.dataset.deltid);
       if (idx === -1 || !confirm("Flyt denne prøve til papirkurven?")) return;
       const [removed] = athlete.tests.splice(idx, 1);
+      state.deletedIds = state.deletedIds || { athletes: [], tests: [], teams: [], plannedRounds: [] };
+      if (removed?.id && !state.deletedIds.tests.includes(removed.id)) state.deletedIds.tests.push(removed.id);
       state.trash.tests.unshift({ trashId: uid("tr_tst"), deletedAt: Date.now(), athleteId: athlete.id, athleteName: athlete.profile?.name, test: removed });
       state.activeTestId = athlete.tests[athlete.tests.length - 1]?.id || null;
       athlete.updatedAt = Date.now();
@@ -332,7 +334,7 @@ function setupAthleteSearchDropdown() {
   const menu = document.getElementById("athleteDropdownMenu");
   const renderMenu = (query = "") => {
     const q = query.trim().toLowerCase();
-    const list = getVisibleAthletes().filter((a) => !q || `${a.profile?.name} ${a.profile?.groupTag}`.toLowerCase().includes(q)).slice(0, 40);
+    const list = getVisibleAthletes().filter((a) => !q || `${a.profile?.name} ${a.profile?.groupTag}`.toLowerCase().includes(q)).sort((a, b) => String(a.profile?.name || "").localeCompare(String(b.profile?.name || ""), "da", { sensitivity: "base" })).slice(0, 40);
     menu.innerHTML = list.map((a) => `
       <button type="button" class="athlete-dd-option ${a.id === state.activeAthleteId ? "active" : ""}" data-ddpick="${esc(a.id)}">
         <span>${esc(a.profile?.name)} (${a.profile?.sex === "Kvinde" ? "K" : "M"})</span>
@@ -435,11 +437,13 @@ function setupSettingsModal() {
   document.getElementById("settingsShowExamplesToggle").onchange = (e) => { state.labSettings.showExamples = e.target.checked; persistAndSync({ rerender: true }); };
   document.getElementById("politiMinSumInp").onchange = (e) => {
     state.labSettings.politiConfig.minPassingSum = Math.max(10, Math.round(Number(e.target.value) || 18));
+    state.labSettings.politiConfigUpdatedAt = Date.now();
     ensureLabSettings(state);
     persistAndSync({ syncMeta: true, rerender: true });
   };
   document.getElementById("politiRoundStepInp").onchange = (e) => {
     state.labSettings.politiConfig.agilityRoundingMode = e.target.value;
+    state.labSettings.politiConfigUpdatedAt = Date.now();
     ensureLabSettings(state);
     persistAndSync({ syncMeta: true, rerender: true });
   };
@@ -462,13 +466,45 @@ function setupSettingsModal() {
   document.getElementById("importJsonFileInput").onchange = async (e) => {
     const file = e.target.files?.[0]; if (!file) return;
     try {
-      const incoming = JSON.parse(await file.text());
-      const check = validateIncomingBackupJson(incoming);
+      const incomingRaw = JSON.parse(await file.text());
+      const check = validateIncomingBackupJson(incomingRaw);
       if (!check.ok) { alert(`⛔ Import blokeret!\n\n${check.reason}`); e.target.value = ""; return; }
-      state = ensureLabSettings(incoming);
+      const incoming = ensureLabSettings(incomingRaw);
+      const doMerge = Boolean(document.getElementById("mergeImportCheckbox")?.checked);
+
+      if (!doMerge) {
+        const curCnt = (state.athletes || []).length;
+        if (curCnt > 0 && !confirm(`⚠️ "Flet med eksisterende" er slået FRA.\n\nDette erstatter dine nuværende ${curCnt} deltagere med ${incoming.athletes.length} deltagere fra filen.\n\nVil du fortsætte?`)) {
+          e.target.value = "";
+          return;
+        }
+        state = incoming;
+      } else {
+        // Sikker fletning (Merge): bevar eksisterende hold, deltagere og prøver uden at overskrive lokale data!
+        mergeRemoteLabSettingsIntoLocal(state.labSettings, {
+          teams: incoming.labSettings?.teams || [],
+          dismissedMergePairs: incoming.labSettings?.dismissedMergePairs || [],
+          doNotMergeIds: incoming.labSettings?.doNotMergeIds || [],
+          knownTesters: incoming.labSettings?.knownTesters || []
+        });
+        for (const incAth of incoming.athletes || []) {
+          if (!incAth?.id) continue;
+          const idx = state.athletes.findIndex((a) => a.id === incAth.id);
+          if (idx === -1) {
+            state.athletes.push(incAth);
+          } else {
+            mergeSingleRemoteAthleteIntoLocal(state.athletes[idx], incAth, { isLocalDirty: false, labSettings: state.labSettings });
+          }
+        }
+        ensureLabSettings(state);
+      }
+
       await flushSaveStateNow(state, { fullRewrite: true });
+      if (loadCloudConfig()?.enabled) {
+        void pushFullStateToCloud(state);
+      }
       renderApp();
-      alert(`✓ Backup indlæst (${check.summary.athletesCount} deltagere).`);
+      alert(`✓ Backup ${doMerge ? "flettet ind" : "indlæst"} (${state.athletes.length} deltagere i alt).`);
     } catch (err) { alert("Fejl ved JSON-import: " + err.message); }
     e.target.value = "";
   };
@@ -580,6 +616,7 @@ function renderGradingAndVideoEditor() {
     inp.onchange = () => {
       cfg.youtubeUrls = cfg.youtubeUrls || {};
       cfg.youtubeUrls[inp.dataset.ytkey] = inp.value.trim();
+      state.labSettings.politiConfigUpdatedAt = Date.now();
       persistAndSync({ syncMeta: true, rerender: false });
     };
   });
@@ -622,6 +659,7 @@ function renderGradingAndVideoEditor() {
       else val = Number(inp.value.replace(",", "."));
       if (val !== null && Number.isFinite(val)) {
         cfg[sec][sex][Number(g)] = val;
+        state.labSettings.politiConfigUpdatedAt = Date.now();
         ensureLabSettings(state);
         persistAndSync({ syncMeta: true, rerender: true });
       }
@@ -635,6 +673,7 @@ function renderGradingAndVideoEditor() {
       const keepYt = { ...(state.labSettings.politiConfig?.youtubeUrls || {}) };
       state.labSettings.politiConfig = JSON.parse(JSON.stringify(DEFAULT_POLITI_CONFIG));
       state.labSettings.politiConfig.youtubeUrls = keepYt;
+      state.labSettings.politiConfigUpdatedAt = Date.now();
       ensureLabSettings(state);
       persistAndSync({ syncMeta: true, rerender: true });
       renderGradingAndVideoEditor();
@@ -657,7 +696,15 @@ function renderTrashList() {
       const i = state.trash.athletes.findIndex((x) => x.trashId === b.dataset.ra);
       if (i === -1) return;
       const [it] = state.trash.athletes.splice(i, 1);
-      if (it?.athlete) { unmarkAthleteDeleted(it.athlete.id); state.athletes.push(it.athlete); persistAndSync({ athlete: it.athlete, syncMeta: true, rerender: true }); }
+      if (it?.athlete) {
+        unmarkAthleteDeleted(it.athlete.id);
+        if (Array.isArray(state.deletedIds?.athletes)) {
+          state.deletedIds.athletes = state.deletedIds.athletes.filter((id) => String(id) !== String(it.athlete.id));
+        }
+        if (!state.athletes.some((x) => x.id === it.athlete.id)) state.athletes.push(it.athlete);
+        it.athlete.updatedAt = Date.now();
+        persistAndSync({ athlete: it.athlete, syncMeta: true, rerender: true });
+      }
       renderTrashList();
     };
   });
@@ -667,7 +714,15 @@ function renderTrashList() {
       if (i === -1) return;
       const [it] = state.trash.tests.splice(i, 1);
       const a = state.athletes.find((x) => x.id === it.athleteId);
-      if (a && it.test) { a.tests.push(it.test); persistAndSync({ athlete: a, syncMeta: true, rerender: true }); }
+      if (a && it.test) {
+        if (Array.isArray(state.deletedIds?.tests)) {
+          state.deletedIds.tests = state.deletedIds.tests.filter((id) => String(id) !== String(it.test.id));
+        }
+        if (!a.tests.some((t) => t.id === it.test.id)) a.tests.push(it.test);
+        a.tests.sort((x, y) => String(x.date || "").localeCompare(String(y.date || "")));
+        a.updatedAt = Date.now();
+        persistAndSync({ athlete: a, syncMeta: true, rerender: true });
+      }
       renderTrashList();
     };
   });
@@ -678,18 +733,42 @@ async function bootCloud() {
     getCurrentLocalState: () => state,
     onRemoteMetaMerge: (meta) => {
       if (meta?.appId && meta.appId !== APP_ID) return;
-      if (meta?.labSettingsSync && mergeRemoteLabSettingsIntoLocal(state.labSettings, meta.labSettingsSync)) {
+      let metaChanged = false;
+      if (meta?.deletedIds) {
+        state.deletedIds = state.deletedIds || { athletes: [], tests: [], teams: [], plannedRounds: [] };
+        for (const key of ["athletes", "tests", "teams", "plannedRounds"]) {
+          const set = new Set(state.deletedIds[key] || []);
+          const before = set.size;
+          for (const id of meta.deletedIds[key] || []) if (id) set.add(String(id));
+          if (set.size !== before) { state.deletedIds[key] = Array.from(set); metaChanged = true; }
+        }
+      }
+      const delTeamsSet = new Set((state.deletedIds?.teams || []).map(String));
+      if (meta?.labSettingsSync && mergeRemoteLabSettingsIntoLocal(state.labSettings, meta.labSettingsSync, delTeamsSet)) {
+        metaChanged = true;
+      }
+      if (metaChanged) {
+        ensureLabSettings(state);
         saveState(state, { metaOnly: true });
         renderApp();
       }
     },
     onRemoteStateMerge: (remoteAthletes) => {
       const touched = [];
+      const delTestsSet = new Set((state.deletedIds?.tests || []).map(String));
+      const delAthSet = new Set((state.deletedIds?.athletes || []).map(String));
       for (const rAth of remoteAthletes) {
-        if (!rAth?.id) continue;
+        if (!rAth?.id || delAthSet.has(String(rAth.id))) continue;
         const idx = state.athletes.findIndex((a) => a.id === rAth.id);
-        if (idx === -1) { state.athletes.push(rAth); touched.push(rAth); }
-        else if (mergeSingleRemoteAthleteIntoLocal(state.athletes[idx], rAth, { isLocalDirty: isAthleteDirtyInCloudQueue(rAth.id), labSettings: state.labSettings })) {
+        if (idx === -1) {
+          rAth.tests = (rAth.tests || []).filter((t) => !delTestsSet.has(String(t?.id)));
+          state.athletes.push(rAth);
+          touched.push(rAth);
+        } else if (mergeSingleRemoteAthleteIntoLocal(state.athletes[idx], rAth, {
+          deletedTestIdsSet: delTestsSet,
+          isLocalDirty: isAthleteDirtyInCloudQueue(rAth.id),
+          labSettings: state.labSettings
+        })) {
           touched.push(state.athletes[idx]);
         }
       }
@@ -773,7 +852,7 @@ async function bootCloud() {
         }).catch(() => {});
       }
     } else {
-      navigator.serviceWorker.register("./sw.js?v=12", { updateViaCache: "none" }).catch(() => {});
+      navigator.serviceWorker.register("./sw.js?v=15", { updateViaCache: "none" }).catch(() => {});
     }
   }
 
@@ -802,6 +881,46 @@ async function bootCloud() {
     const modalEl = document.getElementById("cloudSettingsModal");
     if (modalEl && !modalEl.classList.contains("hidden")) refreshSettingsUi();
   });
+
+  // Sikr at 90ms debounce-saves altid skylles i IndexedDB før fanen lukkes eller minimeres
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") void flushSaveStateNow();
+  });
+  window.addEventListener("pagehide", () => { void flushSaveStateNow(); });
+
+  // Multi-fane synkronisering: hvis brugeren har 2 faner åbne samtidigt, opdateres denne fane straks fra IndexedDB
+  onSameOriginTabSync(async (msg) => {
+    if (msg.fullRewrite) {
+      const fresh = await readStateFromIndexedDb();
+      if (fresh) { state = ensureLabSettings(fresh); renderApp(); }
+      return;
+    }
+    const target = await readTargetedSyncFromIndexedDb({ athleteIds: msg.dirtyAthleteIds || [], includeMeta: true });
+    if (!target) return;
+    if (target.meta?.labSettings) state.labSettings = target.meta.labSettings;
+    if (target.meta?.trash) state.trash = target.meta.trash;
+    if (target.meta?.deletedIds) state.deletedIds = target.meta.deletedIds;
+    if (Array.isArray(msg.deletedAthleteIds) && msg.deletedAthleteIds.length) {
+      const rem = new Set(msg.deletedAthleteIds.map(String));
+      state.athletes = (state.athletes || []).filter((a) => !rem.has(String(a.id)));
+    }
+    for (const updAth of target.athletes || []) {
+      const i = state.athletes.findIndex((a) => a.id === updAth.id);
+      if (i === -1) state.athletes.push(updAth);
+      else state.athletes[i] = updAth;
+    }
+    ensureLabSettings(state);
+    renderApp();
+  });
+
+  // Vis tydelig Offline-indikator i topbaren når nettet ryger
+  const syncOfflineBadge = () => {
+    const b = document.getElementById("topbarOfflineBadge");
+    if (b) b.classList.toggle("hidden", !isBrowserOffline());
+  };
+  window.addEventListener("online", syncOfflineBadge);
+  window.addEventListener("offline", syncOfflineBadge);
+  syncOfflineBadge();
 
   renderApp();
   const res = await hydrateStateFromIndexedDb(state);
