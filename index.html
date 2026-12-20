@@ -14,11 +14,11 @@
   <link rel="apple-touch-icon" href="assets/pwa-icon.svg" />
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin />
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
-  <link rel="stylesheet" href="css/base.css?v=15" />
-  <link rel="stylesheet" href="css/layout.css?v=15" />
-  <link rel="stylesheet" href="css/components.css?v=15" />
-  <link rel="stylesheet" href="css/charts.css?v=15" />
-  <link rel="stylesheet" href="css/feedback-print.css?v=15" media="all" />
+  <link rel="stylesheet" href="css/base.css?v=21" />
+  <link rel="stylesheet" href="css/layout.css?v=21" />
+  <link rel="stylesheet" href="css/components.css?v=21" />
+  <link rel="stylesheet" href="css/charts.css?v=21" />
+  <link rel="stylesheet" href="css/feedback-print.css?v=21" media="all" />
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" defer></script>
   <script>
@@ -113,7 +113,6 @@
     <nav id="testTabBar" class="test-tab-bar no-print" aria-label="Deltagerens testrunder">
       <div id="testTabsList" class="test-tabs-list"></div>
       <button type="button" id="openNewTestModalBtn" class="btn btn-add-test btn-sm" title="Opret ny testrunde / generalprøve">+</button>
-      <button type="button" id="compareModeTabBtn" class="tab-pill tab-pill-compare hidden">Sammenlign prøver</button>
     </nav>
 
     <!-- ROW 3: 3-Step Politi Workflow Menu -->
@@ -181,7 +180,7 @@
           </div>
           <div class="form-field">
             <label for="ufDobInput">Fødselsdato</label>
-            <input id="ufDobInput" type="date" class="text-input" />
+            <input id="ufDobInput" type="date" min="1940-01-01" max="2030-12-31" class="text-input" />
           </div>
           <div class="form-field span-2">
             <label for="ufCategorySelect">Kategori</label>
@@ -241,7 +240,7 @@
           </div>
           <div class="form-field span-2">
             <label for="ntDateInp">Testdato</label>
-            <input id="ntDateInp" type="date" class="text-input" />
+            <input id="ntDateInp" type="date" min="1990-01-01" max="2099-12-31" class="text-input" />
           </div>
         </div>
         <p class="help-text">Alle 6 delprøver i Politiets Fysiske Optagelsesprøve (Opvarmning, 8-talsløb, Længdespring, Kropshævninger, Bænkpres &amp; 2400 m løb) oprettes automatisk og tilpasses deltagerens køn.</p>
@@ -260,7 +259,7 @@
         <div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <h2 style="margin:0;">⚙️ Indstillinger — Politi Test Lab</h2>
-            <span class="badge badge-neutral mono">v15</span>
+            <span class="badge badge-neutral mono">v21</span>
           </div>
           <div class="help-text mt-4">Backup, Branding, Kravtabeller, Firebase Cloud &amp; Papirkurv</div>
         </div>
@@ -480,6 +479,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=15"></script>
+  <script type="module" src="js/app.js?v=21"></script>
 </body>
 </html>

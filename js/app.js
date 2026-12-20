@@ -26,8 +26,8 @@ import {
   mergeRemoteLabSettingsIntoLocal,
   syncTeamPlannedRoundsForAllTags,
   uid
-} from "./storage.js?v=15";
-import { installGlobalFocusGuard } from "./focus-guard.js?v=15";
+} from "./storage.js?v=21";
+import { installGlobalFocusGuard, flushActiveFocusedInput } from "./focus-guard.js?v=21";
 import {
   loadCloudConfig,
   saveCloudConfig,
@@ -45,23 +45,23 @@ import {
   unmarkAthleteDeleted,
   signInWithGoogle,
   signOutFromGoogle
-} from "./cloud-sync.js?v=15";
+} from "./cloud-sync.js?v=21";
 import {
   isIpadHelperMode,
   initIpadHelperMode,
   openHostIpadQrModal,
-  cleanupExpiredLiveCaptures,
+  resumeActiveHostLiveCaptures,
   buildFirestoreSecurityRulesSnippet
-} from "./ipad-helper.js?v=15";
-import { DEFAULT_POLITI_CONFIG, formatSecondsToMmSs, parseMmSsToSeconds } from "./politi-grading.js?v=15";
-import { renderDataView } from "./views/data-view.js?v=15";
-import { renderProfileView } from "./views/profile-view.js?v=15";
-import { renderOverviewReportView } from "./views/overview-report-view.js?v=15";
-import { renderTeamsFloorView, openTeamsMergeForTeam, openTeamImportDrawer } from "./views/teams-floor-view.js?v=15";
-import { mergeAthletesInState } from "./roster-importer.js?v=15";
-import { renderLabAnalyticsView } from "./views/lab-analytics-view.js?v=15";
-import { renderTestsHubView, setTestsHubActiveTeam } from "./views/tests-hub-view.js?v=15";
-import { renderUsersView, setUsersViewTeamFilter, clearUsersFromTeamsFlag } from "./views/users-view.js?v=15";
+} from "./ipad-helper.js?v=21";
+import { DEFAULT_POLITI_CONFIG, getEffectivePolitiConfig, formatSecondsToMmSs, parseMmSsToSeconds } from "./politi-grading.js?v=21";
+import { renderDataView } from "./views/data-view.js?v=21";
+import { renderProfileView } from "./views/profile-view.js?v=21";
+import { renderOverviewReportView } from "./views/overview-report-view.js?v=21";
+import { renderTeamsFloorView, openTeamsMergeForTeam, openTeamImportDrawer } from "./views/teams-floor-view.js?v=21";
+import { mergeAthletesInState } from "./roster-importer.js?v=21";
+import { renderLabAnalyticsView } from "./views/lab-analytics-view.js?v=21";
+import { renderTestsHubView, setTestsHubActiveTeam } from "./views/tests-hub-view.js?v=21";
+import { renderUsersView, setUsersViewTeamFilter, clearUsersFromTeamsFlag } from "./views/users-view.js?v=21";
 
 function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -70,7 +70,7 @@ function esc(s) {
 const NAV_PERSIST_KEY = "politi_test_lab_active_nav_v1";
 const RECENT_ATHLETES_KEY = "politi_test_lab_recent_athletes_v1";
 const APP_UPDATED_FLAG_KEY = "politi_test_lab_app_updated_flag";
-const CURRENT_APP_VERSION = "v15";
+const CURRENT_APP_VERSION = "v21";
 
 function readRecentViewedMap() {
   try { return JSON.parse(localStorage.getItem(RECENT_ATHLETES_KEY) || "{}"); } catch { return {}; }
@@ -96,6 +96,36 @@ let activeHubPage = savedNav ? (savedNav.hub ?? null) : null;
 let activeSubTab = savedNav ? (savedNav.sub || "data") : "data";
 let editingAthleteId = null;
 let isHandlingPopState = false;
+let deferredRenderPending = false;
+
+function isUserActivelyEditingField() {
+  const el = document.activeElement;
+  if (!el || el === document.body || el === document.documentElement) return false;
+  const tag = (el.tagName || "").toUpperCase();
+  if (tag === "TEXTAREA") return true;
+  if (tag === "INPUT") {
+    const tp = (el.type || "").toLowerCase();
+    return tp === "date" || tp === "number" || tp === "text" || tp === "url" || tp === "email";
+  }
+  return false;
+}
+
+function safeBackgroundRenderApp() {
+  if (isUserActivelyEditingField()) {
+    if (!deferredRenderPending) {
+      deferredRenderPending = true;
+      const active = document.activeElement;
+      const onDone = () => {
+        active?.removeEventListener("blur", onDone);
+        deferredRenderPending = false;
+        renderApp();
+      };
+      active?.addEventListener("blur", onDone, { once: true });
+    }
+    return;
+  }
+  renderApp();
+}
 
 function currentNavSnap() {
   return {
@@ -112,6 +142,7 @@ function sameNavSnap(a, b) {
 }
 
 function navigateTo({ hub = activeHubPage, sub = activeSubTab, athId = state.activeAthleteId, tstId = state.activeTestId } = {}) {
+  flushActiveFocusedInput();
   const prev = currentNavSnap();
   const next = { hub, sub, athId, tstId };
   if (sameNavSnap(prev, next)) {
@@ -159,7 +190,40 @@ function persistAndSync({ athlete = null, athletes = [], deletedAthleteIds = [],
   if (rerender) renderApp();
 }
 
+function syncBrandLogoAndDatalists() {
+  const customLogo = state.labSettings?.branding?.customLogoDataUrl || "";
+  const showLogo = state.labSettings?.branding?.showLogoOnReport !== false;
+  const topImg = document.getElementById("topbarLogoImg");
+  const topFb = document.getElementById("topbarLogoFallback");
+  if (topImg && topFb) {
+    if (customLogo && showLogo) {
+      topImg.src = customLogo;
+      topImg.classList.remove("hidden");
+      topFb.classList.add("hidden");
+    } else {
+      topImg.classList.add("hidden");
+      topFb.classList.remove("hidden");
+    }
+  }
+
+  const grpList = document.getElementById("knownGroupsList");
+  if (grpList) {
+    const allGroups = Array.from(new Set([
+      ...(state.labSettings?.teams || []).map((t) => t.tag),
+      ...(state.labSettings?.knownGroups || [])
+    ])).filter(Boolean);
+    grpList.innerHTML = allGroups.map((g) => `<option value="${esc(g)}"></option>`).join("");
+  }
+
+  const tstList = document.getElementById("knownTestersList");
+  if (tstList) {
+    const allTesters = (state.labSettings?.knownTesters || []).filter(Boolean);
+    tstList.innerHTML = allTesters.map((t) => `<option value="${esc(t)}"></option>`).join("");
+  }
+}
+
 function renderTopbar(athlete) {
+  syncBrandLogoAndDatalists();
   const shell = document.getElementById("appShell");
   const hubTitleBox = document.getElementById("topbarHubTitleBox");
   const searchBox = document.getElementById("athleteSearchBox");
@@ -217,6 +281,7 @@ function renderTestTabs(athlete, activeTest) {
   listEl.querySelectorAll("[data-tabtid]").forEach((pill) => {
     pill.onclick = (e) => {
       if (e.target.closest("[data-deltid]")) return;
+      flushActiveFocusedInput();
       state.activeTestId = pill.dataset.tabtid;
       saveState(state, { metaOnly: true });
       renderApp();
@@ -451,10 +516,10 @@ function setupSettingsModal() {
   document.getElementById("brandLogoFileInput").onchange = (e) => {
     const file = e.target.files?.[0]; if (!file) return;
     const r = new FileReader();
-    r.onload = () => { state.labSettings.branding.customLogoDataUrl = String(r.result || ""); persistAndSync({ rerender: true }); refreshSettingsUi(); };
+    r.onload = () => { state.labSettings.branding.customLogoDataUrl = String(r.result || ""); persistAndSync({ syncMeta: true, rerender: true }); refreshSettingsUi(); };
     r.readAsDataURL(file);
   };
-  document.getElementById("brandResetDefaultLogoBtn").onclick = () => { state.labSettings.branding.customLogoDataUrl = ""; persistAndSync({ rerender: true }); refreshSettingsUi(); };
+  document.getElementById("brandResetDefaultLogoBtn").onclick = () => { state.labSettings.branding.customLogoDataUrl = ""; persistAndSync({ syncMeta: true, rerender: true }); refreshSettingsUi(); };
 
   document.getElementById("exportJsonBtn").onclick = () => {
     const blob = new Blob([JSON.stringify(stampBackupEnvelope(state, CURRENT_APP_VERSION))], { type: "application/json" });
@@ -560,6 +625,20 @@ function setupSettingsModal() {
 function refreshSettingsUi() {
   document.getElementById("brandOrgNameInp").value = state.labSettings?.branding?.orgName || "";
   document.getElementById("brandShowLogoToggle").checked = state.labSettings?.branding?.showLogoOnReport !== false;
+  const customLogo = state.labSettings?.branding?.customLogoDataUrl || "";
+  const prevImg = document.getElementById("brandLogoPreviewImg");
+  const emptyHint = document.getElementById("brandLogoEmptyHint");
+  if (prevImg && emptyHint) {
+    if (customLogo) {
+      prevImg.src = customLogo;
+      prevImg.classList.remove("hidden");
+      emptyHint.classList.add("hidden");
+    } else {
+      prevImg.src = "";
+      prevImg.classList.add("hidden");
+      emptyHint.classList.remove("hidden");
+    }
+  }
   document.getElementById("settingsShowExamplesToggle").checked = state.labSettings?.showExamples !== false;
   document.getElementById("politiMinSumInp").value = state.labSettings?.politiConfig?.minPassingSum ?? 18;
   document.getElementById("politiRoundStepInp").value = state.labSettings?.politiConfig?.agilityRoundingMode || "round1";
@@ -591,6 +670,7 @@ function refreshSettingsUi() {
 
 
 function renderGradingAndVideoEditor() {
+  state.labSettings.politiConfig = getEffectivePolitiConfig(state.labSettings);
   const cfg = state.labSettings.politiConfig;
   const ytBox = document.getElementById("politiYoutubeFieldsBox");
   const tblBox = document.getElementById("politiTablesEditorBox");
@@ -621,7 +701,7 @@ function renderGradingAndVideoEditor() {
     };
   });
 
-  const grades = [12, 10, 7, 4, 2];
+  const grades = [12, 10, 7, 4, 2, 0];
   const sections = [
     { id: "agility", title: "2. 8-talsløb (maks. sek.)", type: "num" },
     { id: "longjump", title: "3. Længdespring (min. cm)", type: "int" },
@@ -633,7 +713,7 @@ function renderGradingAndVideoEditor() {
     <div class="mb-10" style="border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;">
       <div style="background:#f1f5f9;padding:5px 10px;font-weight:800;font-size:12px;">${esc(sec.title)}</div>
       <table class="data-table" style="font-size:11.5px;">
-        <thead><tr><th>Køn</th>${grades.map((g) => `<th>${g === 2 ? "02" : g}</th>`).join("")}</tr></thead>
+        <thead><tr><th>Køn</th>${grades.map((g) => `<th>${g === 2 ? "02" : g === 0 ? "00 (grænse mod -3)" : g}</th>`).join("")}</tr></thead>
         <tbody>
           ${["Mand", "Kvinde"].map((sx) => `
             <tr>
@@ -750,7 +830,7 @@ async function bootCloud() {
       if (metaChanged) {
         ensureLabSettings(state);
         saveState(state, { metaOnly: true });
-        renderApp();
+        safeBackgroundRenderApp();
       }
     },
     onRemoteStateMerge: (remoteAthletes) => {
@@ -772,10 +852,13 @@ async function bootCloud() {
           touched.push(state.athletes[idx]);
         }
       }
-      if (touched.length) { saveState(state, { athletes: touched }); renderApp(); }
+      if (touched.length) { saveState(state, { athletes: touched }); safeBackgroundRenderApp(); }
     }
   });
-  cleanupExpiredLiveCaptures();
+  resumeActiveHostLiveCaptures({
+    state,
+    onRemoteDataApplied: (changed) => persistAndSync({ athletes: changed, rerender: true })
+  });
 }
 
 (async function init() {
@@ -852,7 +935,7 @@ async function bootCloud() {
         }).catch(() => {});
       }
     } else {
-      navigator.serviceWorker.register("./sw.js?v=15", { updateViaCache: "none" }).catch(() => {});
+      navigator.serviceWorker.register("./sw.js?v=21", { updateViaCache: "none" }).catch(() => {});
     }
   }
 
@@ -882,11 +965,17 @@ async function bootCloud() {
     if (modalEl && !modalEl.classList.contains("hidden")) refreshSettingsUi();
   });
 
-  // Sikr at 90ms debounce-saves altid skylles i IndexedDB før fanen lukkes eller minimeres
+  // Sikr at både et aktivt fokus-felt OG 90ms debounce-saves altid skylles i IndexedDB før fanen lukkes eller minimeres
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") void flushSaveStateNow();
+    if (document.visibilityState === "hidden") {
+      flushActiveFocusedInput();
+      void flushSaveStateNow();
+    }
   });
-  window.addEventListener("pagehide", () => { void flushSaveStateNow(); });
+  window.addEventListener("pagehide", () => {
+    flushActiveFocusedInput();
+    void flushSaveStateNow();
+  });
 
   // Multi-fane synkronisering: hvis brugeren har 2 faner åbne samtidigt, opdateres denne fane straks fra IndexedDB
   onSameOriginTabSync(async (msg) => {
@@ -910,7 +999,7 @@ async function bootCloud() {
       else state.athletes[i] = updAth;
     }
     ensureLabSettings(state);
-    renderApp();
+    safeBackgroundRenderApp();
   });
 
   // Vis tydelig Offline-indikator i topbaren når nettet ryger

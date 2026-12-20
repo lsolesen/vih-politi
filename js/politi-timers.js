@@ -8,7 +8,7 @@ import {
   gradeCssClass,
   formatSecondsToMmSs,
   normalizeSex
-} from "./politi-grading.js?v=15";
+} from "./politi-grading.js?v=21";
 
 const HEAT_STORAGE_KEY = "politi_test_lab_active_heat_v1";
 const AGILITY_SW_KEY = "politi_test_lab_active_agility_sw_v1";
@@ -47,7 +47,8 @@ export function renderExerciseGuideHtml(exId, sex = "Mand", labSettings = null) 
       <table class="data-table" style="font-size:11.5px;">
         <thead><tr><th>Karakter</th><th>♂ Mænd (sek.)</th><th>♀ Kvinder (sek.)</th></tr></thead>
         <tbody>
-          ${[12, 10, 7, 4, 2].map((g) => `<tr><td><strong>${formatGrade(g)}</strong></td><td class="mono">≤ ${Number(m[g]).toFixed(1).replace(".", ",")} s</td><td class="mono">≤ ${Number(k[g]).toFixed(1).replace(".", ",")} s</td></tr>`).join("")}
+          ${[12, 10, 7, 4, 2, 0].map((g) => `<tr><td><strong>${formatGrade(g)}</strong></td><td class="mono">≤ ${Number(m[g]).toFixed(1).replace(".", ",")} s</td><td class="mono">≤ ${Number(k[g]).toFixed(1).replace(".", ",")} s</td></tr>`).join("")}
+          <tr><td><strong>-3</strong></td><td class="mono">&gt; ${Number(m[0]).toFixed(1).replace(".", ",")} s / DQ</td><td class="mono">&gt; ${Number(k[0]).toFixed(1).replace(".", ",")} s / DQ</td></tr>
         </tbody>
       </table>
     `;
@@ -57,7 +58,8 @@ export function renderExerciseGuideHtml(exId, sex = "Mand", labSettings = null) 
       <table class="data-table" style="font-size:11.5px;">
         <thead><tr><th>Karakter</th><th>♂ Mænd (cm, 5 cm nedr.)</th><th>♀ Kvinder (cm, 5 cm nedr.)</th></tr></thead>
         <tbody>
-          ${[12, 10, 7, 4, 2].map((g) => `<tr><td><strong>${formatGrade(g)}</strong></td><td class="mono">≥ ${m[g]} cm</td><td class="mono">≥ ${k[g]} cm</td></tr>`).join("")}
+          ${[12, 10, 7, 4, 2, 0].map((g) => `<tr><td><strong>${formatGrade(g)}</strong></td><td class="mono">≥ ${m[g]} cm</td><td class="mono">≥ ${k[g]} cm</td></tr>`).join("")}
+          <tr><td><strong>-3</strong></td><td class="mono">&lt; ${m[0]} cm / DQ</td><td class="mono">&lt; ${k[0]} cm / DQ</td></tr>
         </tbody>
       </table>
     `;
@@ -67,7 +69,8 @@ export function renderExerciseGuideHtml(exId, sex = "Mand", labSettings = null) 
       <table class="data-table" style="font-size:11.5px;">
         <thead><tr><th>Karakter</th><th>♂ Pullups (reps)</th><th>♀ Bodyrows (reps)</th></tr></thead>
         <tbody>
-          ${[12, 10, 7, 4, 2].map((g) => `<tr><td><strong>${formatGrade(g)}</strong></td><td class="mono">≥ ${m[g]} stk.</td><td class="mono">≥ ${k[g]} stk.</td></tr>`).join("")}
+          ${[12, 10, 7, 4, 2, 0].map((g) => `<tr><td><strong>${formatGrade(g)}</strong></td><td class="mono">≥ ${m[g]} stk.</td><td class="mono">≥ ${k[g]} stk.</td></tr>`).join("")}
+          <tr><td><strong>-3</strong></td><td class="mono">&lt; ${m[0]} stk. / DQ</td><td class="mono">&lt; ${k[0]} stk. / DQ</td></tr>
         </tbody>
       </table>
     `;
@@ -81,6 +84,8 @@ export function renderExerciseGuideHtml(exId, sex = "Mand", labSettings = null) 
           <tr><td><strong>7</strong></td><td class="mono">80 kg / 70 kg</td><td class="mono">45 kg / 40 kg</td></tr>
           <tr><td><strong>4</strong></td><td class="mono">70 kg / 60 kg</td><td class="mono">40 kg / 35 kg</td></tr>
           <tr><td><strong>02</strong></td><td class="mono">60 kg / 50 kg</td><td class="mono">35 kg / 30 kg</td></tr>
+          <tr><td><strong>00</strong></td><td class="mono">50 kg / –</td><td class="mono">30 kg / –</td></tr>
+          <tr><td><strong>-3</strong></td><td class="mono">&lt; 8 reps el. &lt; 50 kg / DQ</td><td class="mono">&lt; 8 reps el. &lt; 30 kg / DQ</td></tr>
         </tbody>
       </table>
     `;
@@ -90,7 +95,8 @@ export function renderExerciseGuideHtml(exId, sex = "Mand", labSettings = null) 
       <table class="data-table" style="font-size:11.5px;">
         <thead><tr><th>Karakter</th><th>♂ Mænd (min:sek)</th><th>♀ Kvinder (min:sek)</th></tr></thead>
         <tbody>
-          ${[12, 10, 7, 4, 2].map((g) => `<tr><td><strong>${formatGrade(g)}</strong></td><td class="mono">≤ ${formatSecondsToMmSs(m[g])}</td><td class="mono">≤ ${formatSecondsToMmSs(k[g])}</td></tr>`).join("")}
+          ${[12, 10, 7, 4, 2, 0].map((g) => `<tr><td><strong>${formatGrade(g)}</strong></td><td class="mono">≤ ${formatSecondsToMmSs(m[g])}</td><td class="mono">≤ ${formatSecondsToMmSs(k[g])}</td></tr>`).join("")}
+          <tr><td><strong>-3</strong></td><td class="mono">&gt; ${formatSecondsToMmSs(m[0])} / DQ</td><td class="mono">&gt; ${formatSecondsToMmSs(k[0])} / DQ</td></tr>
         </tbody>
       </table>
     `;
@@ -124,7 +130,7 @@ export function renderExerciseGuideHtml(exId, sex = "Mand", labSettings = null) 
 }
 
 // ==================== 1. LYNHURTIGT 8-TALSLØB STOPUR (ZERO-LAG POINTERDOWN + RELOAD-SIKKER) ====================
-export function openAgilityStopwatchModal({ athleteName, sex = "Mand", labSettings = null, existingTrials = ["", ""], onSaveTrial }) {
+export function openAgilityStopwatchModal({ athleteName, sex = "Mand", labSettings = null, existingTrials = ["", ""], onSaveTrial, onMarkDq = null }) {
   const cfg = getEffectivePolitiConfig(labSettings);
   let running = false;
   let startedAtEpoch = 0;
@@ -219,7 +225,10 @@ export function openAgilityStopwatchModal({ athleteName, sex = "Mand", labSettin
           </button>
         </div>
 
-        <button type="button" id="agSwFoulBtn" class="btn btn-danger btn-xs" style="width:100%;">⚠️ Kegleberøring / Ugyldigt forsøg (nulstil)</button>
+        <div style="display:flex;gap:8px;">
+          <button type="button" id="agSwFoulBtn" class="btn btn-secondary btn-xs" style="flex:1;">⚠️ Kegleberøring (nulstil ur)</button>
+          ${onMarkDq ? `<button type="button" id="agSwMarkDqBtn" class="btn btn-danger btn-xs" style="flex:1;">🚫 Markér som DQ (-3)</button>` : ""}
+        </div>
       </div>
     </div>
   `;
@@ -259,6 +268,15 @@ export function openAgilityStopwatchModal({ athleteName, sex = "Mand", labSettin
   };
   backdrop.querySelector("#agSwResetBtn").onclick = doReset;
   backdrop.querySelector("#agSwFoulBtn").onclick = doReset;
+  const dqSwBtn = backdrop.querySelector("#agSwMarkDqBtn");
+  if (dqSwBtn && onMarkDq) {
+    dqSwBtn.onclick = () => {
+      if (!confirm(`Markér ${athleteName} som Diskvalificeret (DQ = -3) i 8-talsløb?`)) return;
+      try { localStorage.removeItem(AGILITY_SW_KEY); } catch {}
+      onMarkDq();
+      close();
+    };
+  }
 
   const commitIdx = (idx) => {
     if (running) {

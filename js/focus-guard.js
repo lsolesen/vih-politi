@@ -1,4 +1,4 @@
-// js/focus-guard.js — Seamless Tab / Shift+Tab & Single-Click Focus + Caret Preservation across DOM re-renders
+// js/focus-guard.js — Seamless Tab / Shift+Tab, Politi-aware Cell Descriptors & Flush-on-Navigate Guard
 let pendingNav = null; // { type: 'tab' | 'pointer' | 'preserve', targetDesc, sourceDesc, tabDelta, timestamp, shouldClickButton, selStart, selEnd }
 let listenersInstalled = false;
 
@@ -15,54 +15,54 @@ function getAllFocusableFields(root) {
   return Array.from(root.querySelectorAll("input, select, textarea")).filter(isFocusableField);
 }
 
+// Sikrer at ugemte indtastninger i et aktivt felt ALTID gemmes via 'change', før brugeren skifter fane, side eller lukker vinduet!
+export function flushActiveFocusedInput(root = document) {
+  if (typeof document === "undefined") return;
+  const active = document.activeElement;
+  if (!active || active === document.body || active === document.documentElement) return;
+  const tag = (active.tagName || "").toUpperCase();
+  if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") return;
+  if (root && root !== document && typeof root.contains === "function" && !root.contains(active)) return;
+  // Undgå at forstyrre søgefelter
+  if ((active.type || "").toLowerCase() === "search") return;
+  try {
+    active.dispatchEvent(new Event("change", { bubbles: true }));
+  } catch {}
+}
+
 export function describeElement(el, root) {
   if (!el || !root || !root.contains(el)) return null;
   if (el.id) {
     return { kind: "id", id: el.id };
   }
 
-  if (el.dataset?.fath && el.dataset?.fmet) return { kind: "floor-cell", fath: el.dataset.fath, fmet: el.dataset.fmet };
-  if (el.dataset?.cmod && el.dataset?.crun !== undefined && el.dataset?.cfkey) return { kind: "coupled-run", cmod: el.dataset.cmod, crun: el.dataset.crun, cfkey: el.dataset.cfkey };
-  if (el.dataset?.stkey !== undefined && el.dataset?.stidx !== undefined) return { kind: "scalar-trial", stkey: el.dataset.stkey, stidx: el.dataset.stidx };
-  if (el.dataset?.modid && el.dataset?.mkey) return { kind: "mod-cell", modid: el.dataset.modid, mkey: el.dataset.mkey };
-  const stepTr = el.closest("tr[data-sid]");
-  if (stepTr) {
-    const cls = Array.from(el.classList).find((c) => c.startsWith("s-"));
-    if (cls) return { kind: "step-cell", sid: stepTr.dataset.sid, cls };
+  // Politi Test Lab: Testrunder (floor cells med data-aid + evt. data-idx)
+  if (el.dataset?.aid) {
+    const flCls = Array.from(el.classList).find((c) => c.startsWith("fl-"));
+    if (flCls) {
+      return { kind: "politi-floor", cls: flCls, aid: el.dataset.aid, idx: el.dataset.idx ?? "" };
+    }
   }
 
-  const maxStepTr = el.closest("tr[data-msid]");
-  if (maxStepTr) {
-    const cls = Array.from(el.classList).find((c) => c.startsWith("ms-"));
-    if (cls) return { kind: "maxstep-cell", msid: maxStepTr.dataset.msid, cls };
+  // Politi Test Lab: Prøveside & iPad-felter med data-idx (dt-agility-inp, dt-lj-inp, dt-bench-kg, dt-bench-reps, ip-*)
+  if (el.dataset?.idx !== undefined) {
+    const dtCls = Array.from(el.classList).find((c) => c.startsWith("dt-") || c.startsWith("ip-"));
+    if (dtCls) {
+      return { kind: "politi-idx", cls: dtCls, idx: String(el.dataset.idx) };
+    }
   }
 
-  if (el.dataset?.pwi !== undefined) {
-    const cls = Array.from(el.classList).find((c) => c.startsWith("pw-"));
-    if (cls) return { kind: "pwi", pwi: el.dataset.pwi, cls };
-  }
-
-  if (el.dataset?.uid) {
-    const cls = Array.from(el.classList).find((c) => c.startsWith("row-") || c.endsWith("-btn"));
-    if (cls) return { kind: "uid-ctrl", uid: el.dataset.uid, cls };
+  // Politi Test Lab: Kravtabel-editor under Indstillinger
+  if (el.dataset?.sec && el.dataset?.sex && el.dataset?.g) {
+    return { kind: "politi-tbl", sec: el.dataset.sec, sex: el.dataset.sex, g: el.dataset.g };
   }
 
   if (el.tagName === "BUTTON") {
-    if (el.dataset?.tester) return { kind: "btn-data", attr: "data-tester", val: el.dataset.tester };
-    if (el.dataset?.fmode) return { kind: "btn-data", attr: "data-fmode", val: el.dataset.fmode };
-    if (el.dataset?.csub) return { kind: "btn-data", attr: "data-csub", val: el.dataset.csub };
-    if (el.dataset?.int && el.classList.contains("pick-lt1")) return { kind: "btn-lt", cls: "pick-lt1", int: el.dataset.int };
-    if (el.dataset?.int && el.classList.contains("pick-lt2")) return { kind: "btn-lt", cls: "pick-lt2", int: el.dataset.int };
-    const stepRowBtn = el.closest("tr[data-sid]");
-    if (stepRowBtn) {
-      const bCls = Array.from(el.classList).find((c) => c.startsWith("s-"));
-      if (bCls) return { kind: "step-btn", sid: stepRowBtn.dataset.sid, cls: bCls };
-    }
-    const maxRowBtn = el.closest("tr[data-msid]");
-    if (maxRowBtn) {
-      const bCls = Array.from(el.classList).find((c) => c.startsWith("ms-"));
-      if (bCls) return { kind: "maxstep-btn", msid: maxRowBtn.dataset.msid, cls: bCls };
-    }
+    if (el.dataset?.wstatus !== undefined) return { kind: "btn-data", attr: "data-wstatus", val: el.dataset.wstatus };
+    if (el.dataset?.st) return { kind: "btn-data", attr: "data-st", val: el.dataset.st };
+    if (el.dataset?.lasub) return { kind: "btn-data", attr: "data-lasub", val: el.dataset.lasub };
+    if (el.dataset?.tfsub) return { kind: "btn-data", attr: "data-tfsub", val: el.dataset.tfsub };
+    if (el.dataset?.mcat) return { kind: "btn-data", attr: "data-mcat", val: el.dataset.mcat };
   }
 
   const list = getAllFocusableFields(root);
@@ -74,18 +74,17 @@ export function describeElement(el, root) {
 export function resolveDescriptor(desc, root) {
   if (!desc || !root) return null;
   if (desc.kind === "id") return root.querySelector(`#${CSS.escape(desc.id)}`) || document.getElementById(desc.id);
-  if (desc.kind === "floor-cell") return root.querySelector(`input[data-fath="${CSS.escape(desc.fath)}"][data-fmet="${CSS.escape(desc.fmet)}"]`);
-  if (desc.kind === "coupled-run") return root.querySelector(`input[data-cmod="${CSS.escape(desc.cmod)}"][data-crun="${CSS.escape(desc.crun)}"][data-cfkey="${CSS.escape(desc.cfkey)}"]`);
-  if (desc.kind === "scalar-trial") return root.querySelector(`input[data-stkey="${CSS.escape(desc.stkey)}"][data-stidx="${CSS.escape(desc.stidx)}"]`);
-  if (desc.kind === "mod-cell") return root.querySelector(`[data-modid="${CSS.escape(desc.modid)}"][data-mkey="${CSS.escape(desc.mkey)}"]`);
-  if (desc.kind === "step-cell") return root.querySelector(`tr[data-sid="${CSS.escape(desc.sid)}"] .${CSS.escape(desc.cls)}`);
-  if (desc.kind === "maxstep-cell") return root.querySelector(`tr[data-msid="${CSS.escape(desc.msid)}"] .${CSS.escape(desc.cls)}`);
-  if (desc.kind === "pwi") return root.querySelector(`.${CSS.escape(desc.cls)}[data-pwi="${CSS.escape(desc.pwi)}"]`);
-  if (desc.kind === "uid-ctrl") return root.querySelector(`.${CSS.escape(desc.cls)}[data-uid="${CSS.escape(desc.uid)}"]`);
+  if (desc.kind === "politi-floor") {
+    const idxPart = desc.idx !== "" ? `[data-idx="${CSS.escape(String(desc.idx))}"]` : "";
+    return root.querySelector(`.${CSS.escape(desc.cls)}[data-aid="${CSS.escape(desc.aid)}"]${idxPart}`);
+  }
+  if (desc.kind === "politi-idx") {
+    return root.querySelector(`.${CSS.escape(desc.cls)}[data-idx="${CSS.escape(desc.idx)}"]`);
+  }
+  if (desc.kind === "politi-tbl") {
+    return root.querySelector(`.politi-tbl-inp[data-sec="${CSS.escape(desc.sec)}"][data-sex="${CSS.escape(desc.sex)}"][data-g="${CSS.escape(desc.g)}"]`);
+  }
   if (desc.kind === "btn-data") return root.querySelector(`button[${desc.attr}="${CSS.escape(desc.val)}"]`);
-  if (desc.kind === "btn-lt") return root.querySelector(`button.${CSS.escape(desc.cls)}[data-int="${CSS.escape(desc.int)}"]`);
-  if (desc.kind === "step-btn") return root.querySelector(`tr[data-sid="${CSS.escape(desc.sid)}"] button.${CSS.escape(desc.cls)}`);
-  if (desc.kind === "maxstep-btn") return root.querySelector(`tr[data-msid="${CSS.escape(desc.msid)}"] button.${CSS.escape(desc.cls)}`);
   if (desc.kind === "index") {
     const list = getAllFocusableFields(root);
     return list[desc.idx] || null;
@@ -95,14 +94,14 @@ export function resolveDescriptor(desc, root) {
 
 function findManagedContainer(el) {
   if (!el || typeof el.closest !== "function") return null;
-  return el.closest("#dataContent, #analysisContent, #profileContent, #usersPageContent, #teamsFloorPageContent, #testsHubPageContent, #labPageContent");
+  return el.closest("#dataContent, #overviewContent, #profileContent, #usersPageContent, #teamsFloorPageContent, #testsHubPageContent, #labPageContent");
 }
 
 // Captures whichever element currently holds focus right before a deferred DOM rebuild
 export function captureCurrentFocusBeforeRender(container) {
   if (!container) return;
   if (pendingNav && Date.now() - pendingNav.timestamp <= 600 && pendingNav.shouldClickButton) {
-    return; // Don't overwrite a pending button click!
+    return;
   }
   const active = document.activeElement;
   const aTag = active?.tagName;
@@ -132,6 +131,33 @@ export function installGlobalFocusGuard() {
   document.addEventListener(
     "keydown",
     (e) => {
+      // Enter i enkeltlinje-felter gemmer straks værdien og flytter til næste felt (ligesom Excel)
+      if (e.key === "Enter") {
+        const active = document.activeElement;
+        if (active && active.tagName === "INPUT" && (active.type || "").toLowerCase() !== "search" && (active.type || "").toLowerCase() !== "checkbox") {
+          const root = findManagedContainer(active);
+          if (root) {
+            e.preventDefault();
+            const fields = getAllFocusableFields(root);
+            const curIdx = fields.indexOf(active);
+            const nextEl = curIdx >= 0 ? fields[curIdx + 1] || null : null;
+            pendingNav = {
+              type: "tab",
+              rootId: root.id,
+              sourceDesc: describeElement(active, root),
+              targetDesc: nextEl ? describeElement(nextEl, root) : null,
+              tabDelta: 1,
+              timestamp: Date.now()
+            };
+            try { active.dispatchEvent(new Event("change", { bubbles: true })); } catch {}
+            if (nextEl && document.contains(nextEl)) {
+              try { nextEl.focus(); if (typeof nextEl.select === "function") nextEl.select(); } catch {}
+            }
+            return;
+          }
+        }
+      }
+
       if (e.key !== "Tab") return;
       const active = document.activeElement;
       const root = findManagedContainer(active);
@@ -165,12 +191,17 @@ export function installGlobalFocusGuard() {
       const activeRoot = findManagedContainer(active);
       if (!activeRoot || !isFocusableField(active)) return;
 
-      if (e.target?.closest?.(".equip-combo-wrap, .tester-combo-wrap, .thub-tester-dd-wrap, .tester-dd-wrap, .mod-equip-dd-wrap, .user-tags-editor-wrap, .lt-visual-chart-wrap")) return;
+      if (e.target?.closest?.(".tester-dd-wrap, .mod-equip-dd-wrap, .tag-picker-wrap")) return;
       const clickedCtrl = e.target?.closest?.("input, select, textarea, button, label");
       if (!clickedCtrl || clickedCtrl === active) return;
 
+      // Hvis brugeren klikker direkte på en navigationsknap i topbaren eller fanebaren, mens et felt har fokus,
+      // tving da en synkron 'change' før klikket håndteres, så sidste tal ALDRIG går tabt!
       const targetRoot = findManagedContainer(clickedCtrl);
-      if (!targetRoot || targetRoot !== activeRoot) return;
+      if (!targetRoot || targetRoot !== activeRoot) {
+        flushActiveFocusedInput(activeRoot);
+        return;
+      }
 
       const isBtn = clickedCtrl.tagName === "BUTTON";
       pendingNav = {
@@ -219,7 +250,7 @@ export function restorePendingFocus(container) {
     if (!liveTarget) return;
     try {
       liveTarget.focus({ preventScroll: true });
-      if (nav.type === "tab" && typeof liveTarget.select === "function" && liveTarget.tagName === "INPUT") {
+      if (nav.type === "tab" && typeof liveTarget.select === "function" && liveTarget.tagName === "INPUT" && (liveTarget.type || "").toLowerCase() !== "date") {
         liveTarget.select();
       } else if (liveTarget.tagName === "INPUT" || liveTarget.tagName === "TEXTAREA") {
         const t = (liveTarget.type || "").toLowerCase();
@@ -234,7 +265,6 @@ export function restorePendingFocus(container) {
   };
 
   applyFocusToTarget();
-  // Reinforce after browser completes native mousedown/mouseup cycle so focus never drops to document.body!
   if (nav.type === "pointer" || nav.type === "preserve") {
     requestAnimationFrame(() => {
       if (document.activeElement === document.body || !document.activeElement) {

@@ -1,11 +1,12 @@
 // js/storage.js — Local-First IndexedDB + localStorage + BroadcastChannel State Engine til Politi Test Lab (v1)
 import {
   DEFAULT_POLITI_CONFIG,
+  getEffectivePolitiConfig,
   evaluatePolitiSession,
   parseMmSsToSeconds,
   formatSecondsToMmSs,
   normalizeSex
-} from "./politi-grading.js?v=15";
+} from "./politi-grading.js?v=21";
 
 export const STORAGE_KEY = "politi_test_lab_state_v1";
 export const APP_ID = "politi-test-lab";
@@ -253,8 +254,79 @@ export function createEmptyPolitiData() {
       { kg: "", reps: "" }
     ],
     run2400Str: "",                // "mm:ss"
-    run2400Sec: null               // sekunder
+    run2400Sec: null,              // sekunder
+    dq: { agility: false, longjump: false, pullups: false, bench: false, run2400: false }
   };
+}
+
+export const POLITI_EXERCISE_KEYS = ["warmup", "agility", "longjump", "pullups", "bench", "run2400"];
+
+export function stampPolitiField(session, exKey, ts = Date.now()) {
+  if (!session || !exKey) return;
+  session.politiFieldAt = session.politiFieldAt || {};
+  session.politiFieldAt[exKey] = ts;
+}
+
+function hasExerciseData(politi, exKey) {
+  if (!politi) return false;
+  if (exKey === "warmup") return Boolean(politi.warmupStatus);
+  if (politi.dq?.[exKey]) return true;
+  if (exKey === "agility") return Boolean(politi.agilityTrials?.some((v) => v !== "" && v !== null && v !== undefined));
+  if (exKey === "longjump") return Boolean(politi.longjumpTrials?.some((v) => v !== "" && v !== null && v !== undefined));
+  if (exKey === "pullups") return politi.pullupsReps !== "" && politi.pullupsReps !== null && politi.pullupsReps !== undefined;
+  if (exKey === "bench") return Boolean(politi.benchAttempts?.some((a) => (a?.kg !== "" && a?.kg !== null && a?.kg !== undefined) || (a?.reps !== "" && a?.reps !== null && a?.reps !== undefined)));
+  if (exKey === "run2400") return Boolean(politi.run2400Str || (politi.run2400Sec !== null && politi.run2400Sec !== undefined));
+  return false;
+}
+
+function copySingleExercise(dstPoliti, srcPoliti, exKey) {
+  dstPoliti.dq = dstPoliti.dq || { agility: false, longjump: false, pullups: false, bench: false, run2400: false };
+  if (exKey === "warmup") {
+    dstPoliti.warmupStatus = srcPoliti.warmupStatus || "";
+  } else if (exKey === "agility") {
+    dstPoliti.agilityTrials = JSON.parse(JSON.stringify(srcPoliti.agilityTrials || ["", ""]));
+    dstPoliti.dq.agility = Boolean(srcPoliti.dq?.agility);
+  } else if (exKey === "longjump") {
+    dstPoliti.longjumpTrials = JSON.parse(JSON.stringify(srcPoliti.longjumpTrials || ["", "", ""]));
+    dstPoliti.dq.longjump = Boolean(srcPoliti.dq?.longjump);
+  } else if (exKey === "pullups") {
+    dstPoliti.pullupsReps = srcPoliti.pullupsReps ?? "";
+    dstPoliti.dq.pullups = Boolean(srcPoliti.dq?.pullups);
+  } else if (exKey === "bench") {
+    dstPoliti.benchAttempts = JSON.parse(JSON.stringify(srcPoliti.benchAttempts || [{ kg: "", reps: "" }, { kg: "", reps: "" }]));
+    dstPoliti.dq.bench = Boolean(srcPoliti.dq?.bench);
+  } else if (exKey === "run2400") {
+    dstPoliti.run2400Str = srcPoliti.run2400Str || "";
+    dstPoliti.run2400Sec = srcPoliti.run2400Sec ?? null;
+    dstPoliti.dq.run2400 = Boolean(srcPoliti.dq?.run2400);
+  }
+}
+
+// Kirurgisk felt-for-felt fletning mellem PC og iPad, så samtidige indtastninger på hver sin øvelse ALDRIG overskriver hinanden!
+export function mergePolitiDataPerExercise(targetTest, incomingPoliti, incomingFieldAt = {}) {
+  if (!targetTest || !incomingPoliti) return false;
+  targetTest.politi = targetTest.politi || createEmptyPolitiData();
+  targetTest.politi.dq = targetTest.politi.dq || { agility: false, longjump: false, pullups: false, bench: false, run2400: false };
+  targetTest.politiFieldAt = targetTest.politiFieldAt || {};
+
+  let anyChanged = false;
+  for (const exKey of POLITI_EXERCISE_KEYS) {
+    const remAt = Number(incomingFieldAt?.[exKey]) || 0;
+    const locAt = Number(targetTest.politiFieldAt?.[exKey]) || 0;
+    const remHas = hasExerciseData(incomingPoliti, exKey);
+    const locHas = hasExerciseData(targetTest.politi, exKey);
+
+    const shouldApply = remAt > locAt || (remAt === 0 && locAt === 0 && remHas && !locHas);
+    if (!shouldApply) continue;
+
+    const beforeSnap = JSON.stringify(targetTest.politi);
+    copySingleExercise(targetTest.politi, incomingPoliti, exKey);
+    if (remAt > locAt) targetTest.politiFieldAt[exKey] = remAt;
+    if (JSON.stringify(targetTest.politi) !== beforeSnap) {
+      anyChanged = true;
+    }
+  }
+  return anyChanged;
 }
 
 export function recomputeTestSessionMetrics(session, sex = "Mand", labSettings = null) {
@@ -263,6 +335,9 @@ export function recomputeTestSessionMetrics(session, sex = "Mand", labSettings =
     session.politi = createEmptyPolitiData();
   }
   const p = session.politi;
+  if (!p.dq || typeof p.dq !== "object") {
+    p.dq = { agility: false, longjump: false, pullups: false, bench: false, run2400: false };
+  }
   if (!Array.isArray(p.agilityTrials) || p.agilityTrials.length < 2) {
     p.agilityTrials = [p.agilityTrials?.[0] ?? "", p.agilityTrials?.[1] ?? ""];
   }
@@ -458,10 +533,7 @@ export function ensureLabSettings(state) {
     state.labSettings = {
       ...DEFAULT_LAB_SETTINGS,
       ...state.labSettings,
-      politiConfig: {
-        ...JSON.parse(JSON.stringify(DEFAULT_POLITI_CONFIG)),
-        ...(state.labSettings.politiConfig || {})
-      },
+      politiConfig: getEffectivePolitiConfig(state.labSettings),
       branding: { ...DEFAULT_LAB_SETTINGS.branding, ...(state.labSettings.branding || {}) },
       teams: Array.isArray(state.labSettings.teams) ? state.labSettings.teams : JSON.parse(JSON.stringify(DEFAULT_LAB_SETTINGS.teams)),
       knownTeamCategories: Array.isArray(state.labSettings.knownTeamCategories) && state.labSettings.knownTeamCategories.length

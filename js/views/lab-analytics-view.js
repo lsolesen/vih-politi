@@ -7,10 +7,12 @@ import {
   formatGrade,
   gradeCssClass,
   formatSecondsToMmSs,
-  normalizeSex
-} from "../politi-grading.js?v=15";
-import { parseAthleteTags, tagMatchesFilterOrScope } from "../storage.js?v=15";
-import { renderTagPickerHtml, wireTagPicker } from "../tag-picker.js?v=15";
+  normalizeSex,
+  renderGradeWithRawHtml,
+  formatCompactExerciseRaw
+} from "../politi-grading.js?v=21";
+import { parseAthleteTags, tagMatchesFilterOrScope } from "../storage.js?v=21";
+import { renderTagPickerHtml, wireTagPicker } from "../tag-picker.js?v=21";
 
 let activeSubTab = "progress"; // 'progress' | 'status' | 'topscorers'
 let filterTag = "";
@@ -844,11 +846,11 @@ export function renderLabAnalyticsView({ container, state, onSelectAthleteTest, 
                   <td class="help-text">${esc(test.roundLabel || test.name)}</td>
                   <td>${renderSixDotsHtml(ev)}</td>
                   <td>${ev.warmupStatus === "passed" ? "🟢" : ev.warmupStatus === "failed" ? "🔴" : "–"}</td>
-                  <td><span class="politi-grade-badge ${gradeCssClass(ev.agility.grade)}">${formatGrade(ev.agility.grade)}</span></td>
-                  <td><span class="politi-grade-badge ${gradeCssClass(ev.longjump.grade)}">${formatGrade(ev.longjump.grade)}</span></td>
-                  <td><span class="politi-grade-badge ${gradeCssClass(ev.pullups.grade)}">${formatGrade(ev.pullups.grade)}</span></td>
-                  <td><span class="politi-grade-badge ${gradeCssClass(ev.bench.grade)}">${formatGrade(ev.bench.grade)}</span></td>
-                  <td><span class="politi-grade-badge ${gradeCssClass(ev.run2400.grade)}">${formatGrade(ev.run2400.grade)}</span></td>
+                  <td>${(() => { const r = formatCompactExerciseRaw(ev, "agility"); return renderGradeWithRawHtml(ev.agility.grade, r.raw, r.tip); })()}</td>
+                  <td>${(() => { const r = formatCompactExerciseRaw(ev, "longjump"); return renderGradeWithRawHtml(ev.longjump.grade, r.raw, r.tip); })()}</td>
+                  <td>${(() => { const r = formatCompactExerciseRaw(ev, "pullups"); return renderGradeWithRawHtml(ev.pullups.grade, r.raw, r.tip); })()}</td>
+                  <td>${(() => { const r = formatCompactExerciseRaw(ev, "bench"); return renderGradeWithRawHtml(ev.bench.grade, r.raw, r.tip); })()}</td>
+                  <td>${(() => { const r = formatCompactExerciseRaw(ev, "run2400"); return renderGradeWithRawHtml(ev.run2400.grade, r.raw, r.tip); })()}</td>
                 </tr>
               `).join("") || `<tr><td colspan="10" class="help-text">Ingen gennemførte prøver matcher filteret.</td></tr>`}
             </tbody>

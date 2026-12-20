@@ -2,16 +2,19 @@
 import {
   POLITI_EXERCISES,
   getEffectivePolitiConfig,
+  getSelectableBenchWeights,
   evaluatePolitiSession,
   formatGrade,
   gradeCssClass,
   parseMmSsToSeconds,
   formatSecondsToMmSs,
   normalizeSex
-} from "../politi-grading.js?v=15";
-import { recomputeTestSessionMetrics } from "../storage.js?v=15";
-import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=15";
-import { renderTesterComboHtml, wireTesterCombo } from "../tester-combo.js?v=15";
+} from "../politi-grading.js?v=21";
+import { recomputeTestSessionMetrics, stampPolitiField } from "../storage.js?v=21";
+import { openAgilityStopwatchModal } from "../politi-timers.js?v=21";
+import { pushLocalExerciseToLiveSessions } from "../ipad-helper.js?v=21";
+import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=21";
+import { renderTesterComboHtml, wireTesterCombo } from "../tester-combo.js?v=21";
 
 function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -87,9 +90,9 @@ export function renderDataView({
         <label for="dtRoundLblInp">ARK-KOLONNE</label>
         <input id="dtRoundLblInp" type="text" class="compact-input" style="width:100%;" value="${esc(test.roundLabel || "")}" placeholder="Feb '26" />
       </div>
-      <div class="compact-field" style="flex:0.85 1 122px;">
+      <div class="compact-field" style="flex:0.9 1 138px;">
         <label for="dtDateInp">DATO</label>
-        <input id="dtDateInp" type="date" class="compact-input" style="width:100%;" value="${esc(test.date || "")}" />
+        <input id="dtDateInp" type="date" min="1990-01-01" max="2099-12-31" class="compact-input" style="width:100%;" value="${esc(test.date || "")}" />
       </div>
       <div class="compact-field" style="flex:1.15 1 165px;">
         <label for="dtTesterInp">BEDØMMER / TESTLEDER</label>
@@ -173,7 +176,11 @@ export function renderDataView({
             <strong style="font-size:14px;">2. Hurtighedstest (8-talsløb)</strong>
             <div class="help-text" style="font-size:11.3px;">Maks. 2 forsøg · laveste tid tæller (13,40 m mellem kegler)</div>
           </div>
-          <span class="politi-grade-badge ${gradeCssClass(ev.agility.grade)}">${formatGrade(ev.agility.grade)}</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" id="dtOpenAgSwBtn" class="btn btn-primary btn-xs" style="background:#0f2b5c;">⏱️ Stopur</button>
+            <button type="button" class="politi-dq-pill ${p.dq?.agility ? "is-active" : ""}" data-dqex="agility" title="Markér som Diskvalificeret (karakter -3)">🚫 DQ</button>
+            <span class="politi-grade-badge ${gradeCssClass(ev.agility.grade)}">${formatGrade(ev.agility.grade)}</span>
+          </div>
         </div>
         <div class="politi-ex-body">
           <div class="politi-attempt-row">
@@ -198,7 +205,10 @@ export function renderDataView({
             <strong style="font-size:14px;">3. Længdespring (stående)</strong>
             <div class="help-text" style="font-size:11.3px;">2–3 forsøg · rundes automatisk NED til nærmeste 5 cm</div>
           </div>
-          <span class="politi-grade-badge ${gradeCssClass(ev.longjump.grade)}">${formatGrade(ev.longjump.grade)}</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="politi-dq-pill ${p.dq?.longjump ? "is-active" : ""}" data-dqex="longjump" title="Markér som Diskvalificeret (karakter -3)">🚫 DQ</button>
+            <span class="politi-grade-badge ${gradeCssClass(ev.longjump.grade)}">${formatGrade(ev.longjump.grade)}</span>
+          </div>
         </div>
         <div class="politi-ex-body">
           <div class="politi-attempt-row">
@@ -226,7 +236,10 @@ export function renderDataView({
             <strong style="font-size:14px;">4. Kropshævninger (${sex === "Kvinde" ? "Bodyrows" : "Pullups"})</strong>
             <div class="help-text" style="font-size:11.3px;">${esc(pullupsLabel)}</div>
           </div>
-          <span class="politi-grade-badge ${gradeCssClass(ev.pullups.grade)}">${formatGrade(ev.pullups.grade)}</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="politi-dq-pill ${p.dq?.pullups ? "is-active" : ""}" data-dqex="pullups" title="Markér som Diskvalificeret (karakter -3)">🚫 DQ</button>
+            <span class="politi-grade-badge ${gradeCssClass(ev.pullups.grade)}">${formatGrade(ev.pullups.grade)}</span>
+          </div>
         </div>
         <div class="politi-ex-body">
           <div class="form-field" style="max-width:220px;">
@@ -247,19 +260,23 @@ export function renderDataView({
             <strong style="font-size:14px;">5. Bænkpres (Vægt × Gentagelser)</strong>
             <div class="help-text" style="font-size:11.3px;">Op til 2 forsøg (frit vægtskift) · højeste karakter tæller (maks. 12 reps)</div>
           </div>
-          <span class="politi-grade-badge ${gradeCssClass(ev.bench.grade)}">${formatGrade(ev.bench.grade)}</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="politi-dq-pill ${p.dq?.bench ? "is-active" : ""}" data-dqex="bench" title="Markér som Diskvalificeret (karakter -3)">🚫 DQ</button>
+            <span class="politi-grade-badge ${gradeCssClass(ev.bench.grade)}">${formatGrade(ev.bench.grade)}</span>
+          </div>
         </div>
         <div class="politi-ex-body">
           ${[0, 1].map((i) => {
             const att = p.benchAttempts?.[i] || { kg: "", reps: "" };
             const attEval = ev.bench.attemptsEvaluated.find((a) => a.idx === i);
             const isBest = ev.bench.bestIdx === i;
+            const weightOpts = getSelectableBenchWeights(benchSpec, [att.kg]);
             return `
               <div class="politi-bench-attempt ${isBest ? "is-best-att" : ""}">
                 <strong style="font-size:12.5px;">Forsøg #${i + 1}${isBest ? " ★" : ""}</strong>
                 <select class="select-input dt-bench-kg" data-idx="${i}">
                   <option value="">Vælg kg...</option>
-                  ${(benchSpec?.weights || []).map((w) => `<option value="${w}" ${Number(att.kg) === w ? "selected" : ""}>${w} kg</option>`).join("")}
+                  ${weightOpts.map((wo) => `<option value="${wo.kg}" ${Number(att.kg) === wo.kg ? "selected" : ""}>${esc(wo.label)}</option>`).join("")}
                 </select>
                 <input type="number" step="1" min="0" max="12" class="text-input mono dt-bench-reps" data-idx="${i}" value="${esc(att.reps ?? "")}" placeholder="Reps (0–12)" />
                 <span class="politi-grade-badge ${gradeCssClass(attEval ? attEval.grade : null)}" style="min-width:34px;height:26px;font-size:12.5px;">
@@ -284,7 +301,10 @@ export function renderDataView({
             <strong style="font-size:14px;">6. 2400 meter løb</strong>
             <div class="help-text" style="font-size:11.3px;">Indtast tid som <code>mm:ss</code> (f.eks. <code>10:15</code> eller <code>1015</code>)</div>
           </div>
-          <span class="politi-grade-badge ${gradeCssClass(ev.run2400.grade)}">${formatGrade(ev.run2400.grade)}</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="politi-dq-pill ${p.dq?.run2400 ? "is-active" : ""}" data-dqex="run2400" title="Markér som Udgået / Diskvalificeret (karakter -3)">🚫 DQ</button>
+            <span class="politi-grade-badge ${gradeCssClass(ev.run2400.grade)}">${formatGrade(ev.run2400.grade)}</span>
+          </div>
         </div>
         <div class="politi-ex-body">
           <div class="form-field" style="max-width:220px;">
@@ -309,16 +329,79 @@ export function renderDataView({
   `;
 
   // ==================== EVENT HANDLERS ====================
-  const commit = (rerender = true) => {
-    test.updatedAt = Date.now();
-    athlete.updatedAt = Date.now();
+  const commit = (rerender = true, exKey = "") => {
+    const now = Date.now();
+    if (exKey) {
+      stampPolitiField(test, exKey, now);
+      pushLocalExerciseToLiveSessions({
+        athleteId: athlete.id,
+        testId: test.id,
+        roundLabel: test.roundLabel || test.name,
+        exKey,
+        politi: test.politi,
+        ts: now
+      });
+    }
+    test.updatedAt = now;
+    athlete.updatedAt = now;
     recomputeTestSessionMetrics(test, athlete.profile.sex, state.labSettings);
     onMutate({ athlete, rerender });
   };
 
-  container.querySelector("#dtTestNameInp").onchange = (e) => { test.name = e.target.value.trim() || "Prøve"; commit(true); };
-  container.querySelector("#dtRoundLblInp").onchange = (e) => { test.roundLabel = e.target.value.trim(); commit(true); };
-  container.querySelector("#dtDateInp").onchange = (e) => { test.date = e.target.value; commit(true); };
+  // Opdatér test-fane-pillerne i toppen uden at genbygge hele formularen
+  const syncActivePillTitle = () => {
+    const pill = document.querySelector(`#testTabsList [data-tabtid="${CSS.escape(String(test.id))}"] .pill-select`);
+    if (pill) pill.textContent = test.name || "Prøve";
+  };
+
+  const nameInp = container.querySelector("#dtTestNameInp");
+  nameInp.oninput = (e) => {
+    test.name = e.target.value.trim() || "Prøve";
+    syncActivePillTitle();
+    commit(false);
+  };
+  nameInp.onchange = (e) => {
+    test.name = e.target.value.trim() || "Prøve";
+    syncActivePillTitle();
+    commit(false);
+  };
+
+  const rLblInp = container.querySelector("#dtRoundLblInp");
+  rLblInp.oninput = (e) => { test.roundLabel = e.target.value.trim(); commit(false); };
+  rLblInp.onchange = (e) => { test.roundLabel = e.target.value.trim(); commit(false); };
+
+  // DATO-FIX: Browserens <input type="date"> fyrer 'change' på HVERT ciffer i årstallet (0002 -> 0020 -> 0202 -> 2025)!
+  // Vi må ALDRIG re-rendere DOM'en mens brugeren taster i datofeltet, ellers smider browseren fokus og nulstiller årstallet!
+  const dtInp = container.querySelector("#dtDateInp");
+  const saveDateSilently = () => {
+    const v = dtInp.value;
+    if (!v) {
+      if (test.date !== "") { test.date = ""; commit(false); }
+      return;
+    }
+    const m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return;
+    const yr = Number(m[1]);
+    // Gem først når årstallet er 4-cifret og realistisk (ikke mens man har tastet '0002' eller '0202')
+    if (yr >= 1990 && yr <= 2100 && test.date !== v) {
+      test.date = v;
+      commit(false);
+    }
+  };
+  dtInp.oninput = saveDateSilently;
+  dtInp.onchange = saveDateSilently;
+  dtInp.onblur = () => {
+    const v = dtInp.value;
+    if (!v) { test.date = ""; commit(false); return; }
+    const m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m && Number(m[1]) >= 1900) {
+      test.date = v;
+      commit(false);
+    } else {
+      // Gendan forrige gyldige dato hvis feltet forlades med et halvt årstal
+      dtInp.value = test.date || "";
+    }
+  };
   wireTesterCombo({
     container,
     inputId: "dtTesterInp",
@@ -336,10 +419,39 @@ export function renderDataView({
   if (unm) unm.onclick = () => { test.invalidTest = false; commit(true); };
   container.querySelector("#dtOpenIpadBtn").onclick = () => onOpenIpadQr && onOpenIpadQr(athlete, test);
 
+  const agSwBtn = container.querySelector("#dtOpenAgSwBtn");
+  if (agSwBtn) {
+    agSwBtn.onclick = () => openAgilityStopwatchModal({
+      athleteName: athlete.profile.name,
+      sex,
+      labSettings: state.labSettings,
+      existingTrials: test.politi.agilityTrials || ["", ""],
+      onSaveTrial: (idx, sec) => {
+        test.politi.agilityTrials[idx] = sec;
+        if (test.politi.dq?.agility) test.politi.dq.agility = false;
+        commit(true, "agility");
+      },
+      onMarkDq: () => {
+        test.politi.dq = test.politi.dq || {};
+        test.politi.dq.agility = true;
+        commit(true, "agility");
+      }
+    });
+  }
+
+  container.querySelectorAll("[data-dqex]").forEach((btn) => {
+    btn.onclick = () => {
+      const exKey = btn.dataset.dqex;
+      test.politi.dq = test.politi.dq || {};
+      test.politi.dq[exKey] = !test.politi.dq[exKey];
+      commit(true, exKey);
+    };
+  });
+
   container.querySelectorAll("[data-wstatus]").forEach((btn) => {
     btn.onclick = () => {
       test.politi.warmupStatus = btn.dataset.wstatus;
-      commit(true);
+      commit(true, "warmup");
     };
   });
 
@@ -347,7 +459,7 @@ export function renderDataView({
     inp.onchange = () => {
       const idx = Number(inp.dataset.idx);
       test.politi.agilityTrials[idx] = inp.value === "" ? "" : Number(String(inp.value).replace(",", "."));
-      commit(true);
+      commit(true, "agility");
     };
   });
 
@@ -355,27 +467,27 @@ export function renderDataView({
     inp.onchange = () => {
       const idx = Number(inp.dataset.idx);
       test.politi.longjumpTrials[idx] = inp.value === "" ? "" : Math.round(Number(String(inp.value).replace(",", ".")));
-      commit(true);
+      commit(true, "longjump");
     };
   });
 
   container.querySelector("#dtPullupsInp").onchange = (e) => {
     test.politi.pullupsReps = e.target.value === "" ? "" : Math.max(0, Math.round(Number(e.target.value)));
-    commit(true);
+    commit(true, "pullups");
   };
 
   container.querySelectorAll(".dt-bench-kg").forEach((sel) => {
     sel.onchange = () => {
       const idx = Number(sel.dataset.idx);
       test.politi.benchAttempts[idx].kg = sel.value === "" ? "" : Number(sel.value);
-      commit(true);
+      commit(true, "bench");
     };
   });
   container.querySelectorAll(".dt-bench-reps").forEach((inp) => {
     inp.onchange = () => {
       const idx = Number(inp.dataset.idx);
       test.politi.benchAttempts[idx].reps = inp.value === "" ? "" : Math.min(12, Math.max(0, Math.round(Number(inp.value))));
-      commit(true);
+      commit(true, "bench");
     };
   });
 
@@ -389,13 +501,12 @@ export function renderDataView({
       test.politi.run2400Sec = sec;
       test.politi.run2400Str = sec !== null ? formatSecondsToMmSs(sec) : raw;
     }
-    commit(true);
+    commit(true, "run2400");
   };
 
-  container.querySelector("#dtCommentArea").onchange = (e) => {
-    test.comment = e.target.value;
-    commit(false);
-  };
+  const cmtEl = container.querySelector("#dtCommentArea");
+  cmtEl.oninput = (e) => { test.comment = e.target.value; commit(false); };
+  cmtEl.onchange = (e) => { test.comment = e.target.value; commit(false); };
 
   restorePendingFocus(container);
 }

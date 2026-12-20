@@ -1,19 +1,25 @@
-// js/ipad-helper.js — Politi Test Lab Multi-Station iPad QR (politi_live_captures)
-import { generateQrSvg } from "./qr-svg.js?v=15";
-import { getFirestoreForLiveCapture } from "./cloud-sync.js?v=15";
+// js/ipad-helper.js — Politi Test Lab Multi-Station iPad QR (Reload-sikker Host-lytter, Kirurgisk Felt-for-Felt Sync, DQ & Touch-Steppere)
+import { generateQrSvg } from "./qr-svg.js?v=21";
+import { getFirestoreForLiveCapture } from "./cloud-sync.js?v=21";
 import {
   POLITI_EXERCISES,
   DEFAULT_POLITI_CONFIG,
+  getEffectivePolitiConfig,
+  getSelectableBenchWeights,
   evaluatePolitiSession,
   formatGrade,
   gradeCssClass,
   parseMmSsToSeconds,
   formatSecondsToMmSs,
-  floorTo5Cm,
   normalizeSex
-} from "./politi-grading.js?v=15";
-import { createNewTestSession, recomputeTestSessionMetrics } from "./storage.js?v=15";
-import { renderExerciseGuideHtml, openAgilityStopwatchModal, openRun2400HeatModal } from "./politi-timers.js?v=15";
+} from "./politi-grading.js?v=21";
+import {
+  createEmptyPolitiData,
+  createNewTestSession,
+  recomputeTestSessionMetrics,
+  mergePolitiDataPerExercise
+} from "./storage.js?v=21";
+import { renderExerciseGuideHtml, openAgilityStopwatchModal, openRun2400HeatModal } from "./politi-timers.js?v=21";
 
 export const LIVE_COLLECTION = "politi_live_captures";
 const IPAD_BACKUPS_KEY = "politi_test_lab_ipad_local_backups_v1";
@@ -21,7 +27,8 @@ const HOST_SESSIONS_KEY = "politi_test_lab_host_live_sessions_v1";
 const PUBLIC_BASE_URL_KEY = "politi_test_lab_ipad_public_base_url";
 const TTL_MS = 4 * 60 * 60 * 1000;
 
-const hostListeners = new Map();
+const hostListeners = new Map(); // sessionId -> unsubscribe fn
+const activeHostContexts = new Map(); // sessionId -> { sdk, db, docRef, mode, teamTag, athleteId, testId, roundName }
 
 function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -50,7 +57,8 @@ service cloud.firestore {
       allow read, write: if ${hostAuthExpr};
     }
     match /${LIVE_COLLECTION}/{sessionId} {
-      allow read, write: if true;
+      allow get, create, update, delete: if true;
+      allow list: if false;
     }
   }
 }`;
@@ -63,21 +71,143 @@ function saveHostSessions(map) {
   try { localStorage.setItem(HOST_SESSIONS_KEY, JSON.stringify(map)); } catch {}
 }
 
-export async function cleanupExpiredLiveCaptures() {
+function applyRemoteSnapshotToLocalState({ data, state, roundName = "", roundDate = "" }) {
+  if (!data || !state) return [];
+  const changedAthletes = [];
+  for (const row of Object.values(data.athletesMap || {})) {
+    const ath = (state.athletes || []).find((a) => a.id === row.athleteId);
+    if (!ath) continue;
+    const effRound = roundName || data.roundName || "";
+    const effDate = roundDate || data.roundDate || new Date().toISOString().slice(0, 10);
+    let targetTest = row.testId
+      ? (ath.tests || []).find((t) => t.id === row.testId)
+      : (ath.tests || []).find((t) => (t.roundLabel || t.name || "").trim().toLowerCase() === String(effRound).trim().toLowerCase());
+    if (!targetTest) {
+      targetTest = createNewTestSession(ath, state.labSettings, {
+        name: effRound || "Politiprøve",
+        roundLabel: effRound || "",
+        date: effDate
+      });
+      ath.tests = ath.tests || [];
+      ath.tests.push(targetTest);
+    }
+    // Kirurgisk felt-for-felt fletning: kun de øvelser som iPad'en faktisk har opdateret nyere end PC'en overskrives!
+    if (row.politi && mergePolitiDataPerExercise(targetTest, row.politi, row.fieldAt || {})) {
+      targetTest.updatedAt = Date.now();
+      recomputeTestSessionMetrics(targetTest, ath.profile.sex, state.labSettings);
+      ath.updatedAt = Date.now();
+      changedAthletes.push(ath);
+    }
+  }
+  return changedAthletes;
+}
+
+function attachHostSessionListener({ sdk, db, sessionId, mode = "round", teamTag = "", athleteId = "", testId = "", roundName = "", roundDate = "", state, onRemoteDataApplied }) {
+  if (hostListeners.has(sessionId)) {
+    try { hostListeners.get(sessionId)(); } catch {}
+  }
+  const docRef = sdk.doc(db, LIVE_COLLECTION, sessionId);
+  activeHostContexts.set(sessionId, { sdk, db, docRef, mode, teamTag, athleteId, testId, roundName });
+
+  const unsub = sdk.onSnapshot(docRef, (snap) => {
+    if (!snap.exists()) return;
+    const data = snap.data();
+    if (!data) return;
+
+    const badgeEl = document.getElementById("ipadModalLiveStatusBadge");
+    if (badgeEl && (data.updatedBy === "ipad" || data.ipadConnectedAt || data.status === "locked")) {
+      badgeEl.className = "badge badge-success";
+      badgeEl.textContent = data.status === "locked" ? "🔒 Afsluttet & låst fra iPad" : "🟢 iPad forbundet — synkroniserer live";
+    }
+
+    if (data.updatedBy !== "ipad") return;
+    const changedAthletes = applyRemoteSnapshotToLocalState({ data, state, roundName, roundDate });
+    if (changedAthletes.length && typeof onRemoteDataApplied === "function") {
+      onRemoteDataApplied(changedAthletes);
+    }
+  });
+  hostListeners.set(sessionId, unsub);
+}
+
+// Kaldes automatisk ved app-opstart / reload på PC, så aktive iPad-sessioner i hallen ALDRIG mister forbindelsen til PC'en!
+export async function resumeActiveHostLiveCaptures({ state, onRemoteDataApplied } = {}) {
   const map = loadHostSessions();
   const now = Date.now();
-  let changed = false;
+  let mapChanged = false;
+  let fbConn = null;
+
   for (const [sid, info] of Object.entries(map)) {
     if (!info?.expiresAt || info.expiresAt < now) {
       delete map[sid];
-      changed = true;
+      mapChanged = true;
       try {
-        const { sdk, db } = await getFirestoreForLiveCapture();
-        if (sdk && db) await sdk.deleteDoc(sdk.doc(db, LIVE_COLLECTION, sid));
+        if (!fbConn) fbConn = await getFirestoreForLiveCapture();
+        if (fbConn?.sdk && fbConn?.db) await fbConn.sdk.deleteDoc(fbConn.sdk.doc(fbConn.db, LIVE_COLLECTION, sid));
+      } catch {}
+    } else if (state && !hostListeners.has(sid)) {
+      try {
+        if (!fbConn) fbConn = await getFirestoreForLiveCapture();
+        if (fbConn?.sdk && fbConn?.db) {
+          attachHostSessionListener({
+            sdk: fbConn.sdk,
+            db: fbConn.db,
+            sessionId: sid,
+            mode: info.mode || "round",
+            teamTag: info.teamTag || "",
+            athleteId: info.athleteId || "",
+            testId: info.testId || "",
+            roundName: info.roundName || "",
+            roundDate: info.roundDate || "",
+            state,
+            onRemoteDataApplied
+          });
+        }
       } catch {}
     }
   }
-  if (changed) saveHostSessions(map);
+  if (mapChanged) saveHostSessions(map);
+}
+
+export async function cleanupExpiredLiveCaptures() {
+  return resumeActiveHostLiveCaptures();
+}
+
+// Tovejs-sync: Hvis testlederen retter en øvelse på PC mens en iPad-session kører, skubbes netop den øvelse også live ud til iPad'en!
+export function pushLocalExerciseToLiveSessions({ athleteId, testId = "", roundLabel = "", exKey, politi, ts = Date.now() }) {
+  if (!athleteId || !exKey || !politi || !activeHostContexts.size) return;
+  const rLow = String(roundLabel || "").trim().toLowerCase();
+  for (const ctx of activeHostContexts.values()) {
+    const matches = ctx.mode === "athlete"
+      ? (ctx.athleteId === athleteId && (!ctx.testId || ctx.testId === testId))
+      : (!ctx.roundName || String(ctx.roundName).trim().toLowerCase() === rLow);
+    if (!matches) continue;
+
+    const patch = {
+      updatedAt: ts,
+      updatedBy: "host",
+      [`athletesMap.${athleteId}.fieldAt.${exKey}`]: ts
+    };
+    if (exKey === "warmup") {
+      patch[`athletesMap.${athleteId}.politi.warmupStatus`] = politi.warmupStatus || "";
+    } else if (exKey === "agility") {
+      patch[`athletesMap.${athleteId}.politi.agilityTrials`] = politi.agilityTrials || ["", ""];
+      patch[`athletesMap.${athleteId}.politi.dq.agility`] = Boolean(politi.dq?.agility);
+    } else if (exKey === "longjump") {
+      patch[`athletesMap.${athleteId}.politi.longjumpTrials`] = politi.longjumpTrials || ["", "", ""];
+      patch[`athletesMap.${athleteId}.politi.dq.longjump`] = Boolean(politi.dq?.longjump);
+    } else if (exKey === "pullups") {
+      patch[`athletesMap.${athleteId}.politi.pullupsReps`] = politi.pullupsReps ?? "";
+      patch[`athletesMap.${athleteId}.politi.dq.pullups`] = Boolean(politi.dq?.pullups);
+    } else if (exKey === "bench") {
+      patch[`athletesMap.${athleteId}.politi.benchAttempts`] = politi.benchAttempts || [{ kg: "", reps: "" }, { kg: "", reps: "" }];
+      patch[`athletesMap.${athleteId}.politi.dq.bench`] = Boolean(politi.dq?.bench);
+    } else if (exKey === "run2400") {
+      patch[`athletesMap.${athleteId}.politi.run2400Str`] = politi.run2400Str || "";
+      patch[`athletesMap.${athleteId}.politi.run2400Sec`] = politi.run2400Sec ?? null;
+      patch[`athletesMap.${athleteId}.politi.dq.run2400`] = Boolean(politi.dq?.run2400);
+    }
+    ctx.sdk.updateDoc(ctx.docRef, JSON.parse(JSON.stringify(patch))).catch(() => {});
+  }
 }
 
 export async function openHostIpadQrModal({
@@ -156,14 +286,66 @@ export async function openHostIpadQrModal({
     return;
   }
 
-  const keyTag = mode === "athlete" ? `ath_${athlete?.id}_${test?.id}` : `round_${team?.id || "all"}_${roundName}`;
+  const effRoundName = roundName || test?.roundLabel || test?.name || "Politiprøve";
+  const effRoundDate = roundDate || test?.date || new Date().toISOString().slice(0, 10);
+  const keyTag = mode === "athlete" ? `ath_${athlete?.id}_${test?.id}` : `round_${team?.id || "all"}_${effRoundName}`;
   const hostMap = loadHostSessions();
   let sessionId = Object.keys(hostMap).find((k) => hostMap[k]?.keyTag === keyTag && hostMap[k]?.expiresAt > Date.now());
+  const isExistingSession = Boolean(sessionId);
   if (!sessionId) sessionId = `plive_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
   const expiresAt = Date.now() + TTL_MS;
-  hostMap[sessionId] = { keyTag, mode, expiresAt };
+  hostMap[sessionId] = {
+    keyTag,
+    mode,
+    expiresAt,
+    teamTag: team?.tag || "",
+    athleteId: athlete?.id || "",
+    testId: test?.id || "",
+    roundName: effRoundName,
+    roundDate: effRoundDate
+  };
   saveHostSessions(hostMap);
+
+  const docRef = sdk.doc(db, LIVE_COLLECTION, sessionId);
+
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:520px;">
+      <div class="modal-header">
+        <h2 style="margin:0;font-size:16px;">📱 Politi iPad-stationer (QR)</h2>
+        <button type="button" id="closeHostQrModalBtn" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+      <div class="modal-body" style="text-align:center;padding:24px;">
+        <div style="font-size:14px;font-weight:700;color:#0f2b5c;">⏳ Synkroniserer live iPad-session i Firestore...</div>
+        <div class="help-text mt-4">Forbinder til <code>${LIVE_COLLECTION}</code></div>
+      </div>
+    </div>
+  `;
+  modal.querySelector("#closeHostQrModalBtn").onclick = () => closeQrModal();
+
+  // Hvis sessionen allerede findes i Firestore (f.eks. efter reload på PC), hent da FØRST alle nyere iPad-tider ind i PC'en,
+  // så genåbning af QR-koden ALDRIG overskriver tal tastet på iPad'en i mellemtiden!
+  let existingRemoteDoc = null;
+  if (isExistingSession) {
+    try {
+      const snap = await Promise.race([
+        sdk.getDoc(docRef),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 4500))
+      ]);
+      if (snap && snap.exists()) {
+        existingRemoteDoc = snap.data();
+        const pulled = applyRemoteSnapshotToLocalState({
+          data: existingRemoteDoc,
+          state,
+          roundName: effRoundName,
+          roundDate: effRoundDate
+        });
+        if (pulled.length && typeof onRemoteDataApplied === "function") {
+          onRemoteDataApplied(pulled);
+        }
+      }
+    } catch {}
+  }
 
   const members = mode === "athlete" && athlete
     ? [athlete]
@@ -179,66 +361,51 @@ export async function openHostIpadQrModal({
   for (const a of members) {
     const matchT = mode === "athlete" && test
       ? test
-      : (a.tests || []).find((t) => (t.roundLabel || t.name || "").trim().toLowerCase() === String(roundName || "").trim().toLowerCase());
+      : (a.tests || []).find((t) => (t.roundLabel || t.name || "").trim().toLowerCase() === String(effRoundName).trim().toLowerCase());
+    const remRow = existingRemoteDoc?.athletesMap?.[a.id];
+    const mergedFieldAt = { ...(remRow?.fieldAt || {}), ...(matchT?.politiFieldAt || {}) };
+    for (const k of Object.keys(mergedFieldAt)) {
+      mergedFieldAt[k] = Math.max(Number(remRow?.fieldAt?.[k]) || 0, Number(matchT?.politiFieldAt?.[k]) || 0);
+    }
     athleteOrder.push(a.id);
     athletesMap[a.id] = {
       athleteId: a.id,
-      testId: matchT?.id || "",
+      testId: matchT?.id || remRow?.testId || "",
       name: a.profile?.name || "Deltager",
       sex: normalizeSex(a.profile?.sex),
-      politi: JSON.parse(JSON.stringify(matchT?.politi || {
-        warmupStatus: "",
-        agilityTrials: ["", ""],
-        longjumpTrials: ["", "", ""],
-        pullupsReps: "",
-        benchAttempts: [{ kg: "", reps: "" }, { kg: "", reps: "" }],
-        run2400Str: "",
-        run2400Sec: null
-      }))
+      fieldAt: mergedFieldAt,
+      politi: JSON.parse(JSON.stringify(matchT?.politi || createEmptyPolitiData()))
     };
   }
 
   const docPayload = {
     sessionId,
     mode,
-    status: "active",
-    createdAt: Date.now(),
+    status: existingRemoteDoc?.status === "locked" ? "active" : (existingRemoteDoc?.status || "active"),
+    createdAt: existingRemoteDoc?.createdAt || Date.now(),
     updatedAt: Date.now(),
     expiresAt,
     updatedBy: "host",
-    title: mode === "athlete" ? `${athlete?.profile?.name} — ${test?.name}` : `${team?.name || "Hold"} — ${roundName}`,
-    roundName: roundName || test?.roundLabel || test?.name || "Politiprøve",
-    roundDate: roundDate || test?.date || new Date().toISOString().slice(0, 10),
+    title: mode === "athlete" ? `${athlete?.profile?.name} — ${test?.name}` : `${team?.name || "Hold"} — ${effRoundName}`,
+    roundName: effRoundName,
+    roundDate: effRoundDate,
     initialStationId: initialStationId || "warmup",
-    politiConfig: state.labSettings?.politiConfig || DEFAULT_POLITI_CONFIG,
+    politiConfig: getEffectivePolitiConfig(state.labSettings),
     athleteOrder,
     athletesMap
   };
+  if (existingRemoteDoc?.ipadConnectedAt) {
+    docPayload.ipadConnectedAt = existingRemoteDoc.ipadConnectedAt;
+  }
 
-
-  modal.innerHTML = `
-    <div class="modal-card" style="max-width:520px;">
-      <div class="modal-header">
-        <h2 style="margin:0;font-size:16px;">📱 Politi iPad-stationer (QR)</h2>
-        <button type="button" id="closeHostQrModalBtn" class="btn btn-ghost btn-sm">✕</button>
-      </div>
-      <div class="modal-body" style="text-align:center;padding:24px;">
-        <div style="font-size:14px;font-weight:700;color:#0f2b5c;">⏳ Opretter live iPad-session i Firestore...</div>
-        <div class="help-text mt-4">Forbinder til <code>${LIVE_COLLECTION}</code></div>
-      </div>
-    </div>
-  `;
-  modal.querySelector("#closeHostQrModalBtn").onclick = () => closeQrModal();
-
-  const docRef = sdk.doc(db, LIVE_COLLECTION, sessionId);
   try {
     await Promise.race([
       sdk.setDoc(docRef, JSON.parse(JSON.stringify(docPayload)), { merge: true }),
       new Promise((_, rej) => setTimeout(() => rej(new Error("Firestore svarede ikke inden for 6 sekunder (tjek netværk eller Firestore-regler).")), 6000))
     ]);
   } catch (err) {
-    const msg = String(err?.message || err || "");
-    const isPerm = String(err?.code || "").includes("permission") || msg.toLowerCase().includes("permission");
+    const msg = String(err?.message || err || "Ukendt Firestore-fejl");
+    const isPerm = /permission|insufficient|denied/i.test(msg);
     const rulesSnippet = buildFirestoreSecurityRulesSnippet("true");
     modal.innerHTML = `
       <div class="modal-card" style="max-width:560px;">
@@ -252,7 +419,7 @@ export async function openHostIpadQrModal({
           </div>
           ${isPerm ? `
             <p class="help-text mb-8">
-              Din Firebase-database blokerer skrivning til den nye kollektion <code>${LIVE_COLLECTION}</code>.
+              Din Firebase-database blokerer skrivning til kollektionen <code>${LIVE_COLLECTION}</code>.
               Indsæt disse regler i <strong>Firebase Console → Firestore Database → Rules</strong> og klik <em>Publish</em>:
             </p>
             <pre class="mono-textarea mb-10" style="font-size:11px;background:#f8fafc;padding:9px;border:1px solid #cbd5e1;border-radius:7px;overflow:auto;">${esc(rulesSnippet)}</pre>
@@ -277,53 +444,25 @@ export async function openHostIpadQrModal({
     return;
   }
 
-  if (hostListeners.has(sessionId)) {
-    try { hostListeners.get(sessionId)(); } catch {}
-  }
-  const unsub = sdk.onSnapshot(docRef, (snap) => {
-    if (!snap.exists()) return;
-    const data = snap.data();
-    if (!data || data.updatedBy !== "ipad") return;
-    const changedAthletes = [];
-    for (const row of Object.values(data.athletesMap || {})) {
-      const ath = (state.athletes || []).find((a) => a.id === row.athleteId);
-      if (!ath) continue;
-      let targetTest = row.testId
-        ? (ath.tests || []).find((t) => t.id === row.testId)
-        : (ath.tests || []).find((t) => (t.roundLabel || t.name || "").trim().toLowerCase() === String(roundName || "").trim().toLowerCase());
-      if (!targetTest) {
-        targetTest = createNewTestSession(ath, state.labSettings, {
-          name: roundName || "Politiprøve",
-          roundLabel: roundName || "",
-          date: roundDate || new Date().toISOString().slice(0, 10)
-        });
-        ath.tests.push(targetTest);
-      }
-      if (row.politi && JSON.stringify(targetTest.politi) !== JSON.stringify(row.politi)) {
-        targetTest.politi = JSON.parse(JSON.stringify(row.politi));
-        targetTest.updatedAt = Date.now();
-        recomputeTestSessionMetrics(targetTest, ath.profile.sex, state.labSettings);
-        ath.updatedAt = Date.now();
-        changedAthletes.push(ath);
-      }
-    }
-    if (changedAthletes.length && typeof onRemoteDataApplied === "function") {
-      onRemoteDataApplied(changedAthletes);
-    }
-    const badgeEl = document.getElementById("ipadModalLiveStatusBadge");
-    if (badgeEl) {
-      badgeEl.className = "badge badge-success";
-      badgeEl.textContent = data.status === "locked" ? "🔒 Afsluttet & låst fra iPad" : "🟢 iPad forbundet — synkroniserer live";
-    }
+  attachHostSessionListener({
+    sdk,
+    db,
+    sessionId,
+    mode,
+    teamTag: team?.tag || "",
+    athleteId: athlete?.id || "",
+    testId: test?.id || "",
+    roundName: effRoundName,
+    roundDate: effRoundDate,
+    state,
+    onRemoteDataApplied
   });
-  hostListeners.set(sessionId, unsub);
 
   const savedBase = localStorage.getItem(PUBLIC_BASE_URL_KEY) || "";
   const defaultBase = window.location.origin + window.location.pathname;
   const baseUrl = savedBase || defaultBase;
   const buildUrl = (b) => `${b.replace(/#.*$/, "")}#ipad=${encodeURIComponent(sessionId)}&p=${encodeURIComponent(config.projectId)}&k=${encodeURIComponent(config.apiKey)}`;
-
-
+  const alreadyConnected = Boolean(existingRemoteDoc?.ipadConnectedAt);
 
   const renderModalContent = (curBase) => {
     const fullUrl = buildUrl(curBase);
@@ -339,7 +478,7 @@ export async function openHostIpadQrModal({
         </div>
         <div class="modal-body">
           <div class="flex-between mb-10">
-            <span id="ipadModalLiveStatusBadge" class="badge badge-warning">⏳ Venter på scanning fra iPad...</span>
+            <span id="ipadModalLiveStatusBadge" class="badge ${alreadyConnected ? "badge-success" : "badge-warning"}">${alreadyConnected ? "🟢 iPad forbundet — synkroniserer live" : "⏳ Venter på scanning fra iPad..."}</span>
             <span class="help-text">Udløber om 4 timer</span>
           </div>
           <div style="text-align:center;padding:8px 0;">${qrSvg}</div>
@@ -375,6 +514,10 @@ export async function openHostIpadQrModal({
       if (!confirm("Luk og slet denne live iPad-session?")) return;
       try { await sdk.deleteDoc(docRef); } catch {}
       if (hostListeners.has(sessionId)) { try { hostListeners.get(sessionId)(); } catch {} hostListeners.delete(sessionId); }
+      activeHostContexts.delete(sessionId);
+      const hm = loadHostSessions();
+      delete hm[sessionId];
+      saveHostSessions(hm);
       closeQrModal();
     };
   };
@@ -403,16 +546,16 @@ export async function initIpadHelperMode() {
 
   const docRef = sdk.doc(db, LIVE_COLLECTION, params.sessionId);
   let sessionDoc = null;
-  let localStationId = "warmup";
+  let localStationId = "";
   let showGuideDrawer = false;
   let selectedAthId = null;
   let pendingPatch = {};
   let pushTimer = null;
-  let syncState = "online"; // 'online' | 'syncing' | 'offline'
+  let syncState = "online";
   let hasSentHello = false;
   let closedLocally = false;
   let unsubIpadSnap = null;
-  const undoStack = []; // [{ label, restore: () => void }]
+  const undoStack = [];
 
   const pushUndo = (label, restoreFn) => {
     undoStack.push({ label, restore: restoreFn });
@@ -453,16 +596,25 @@ export async function initIpadHelperMode() {
     }
   };
 
-  const queuePatch = (dotPath, val) => {
+  const queuePatch = (dotPath, val, athIdForField = "", exKeyForField = "") => {
     if (!sessionDoc || sessionDoc.status === "locked" || closedLocally) return;
+    const now = Date.now();
     pendingPatch[dotPath] = val;
-    pendingPatch.updatedAt = Date.now();
+    if (athIdForField && exKeyForField) {
+      pendingPatch[`athletesMap.${athIdForField}.fieldAt.${exKeyForField}`] = now;
+      const aObj = sessionDoc.athletesMap?.[athIdForField];
+      if (aObj) {
+        aObj.fieldAt = aObj.fieldAt || {};
+        aObj.fieldAt[exKeyForField] = now;
+      }
+    }
+    pendingPatch.updatedAt = now;
     pendingPatch.updatedBy = "ipad";
     syncState = "syncing";
     updateSyncBadge();
     try {
       const all = JSON.parse(localStorage.getItem(IPAD_BACKUPS_KEY) || "{}");
-      all[params.sessionId] = { savedAt: Date.now(), data: sessionDoc };
+      all[params.sessionId] = { savedAt: now, data: sessionDoc };
       localStorage.setItem(IPAD_BACKUPS_KEY, JSON.stringify(all));
     } catch {}
     if (pushTimer) clearTimeout(pushTimer);
@@ -493,18 +645,29 @@ export async function initIpadHelperMode() {
       }
       return;
     }
+
+    const activeStation = localStationId || sessionDoc.initialStationId || "warmup";
+    localStationId = activeStation;
+
     const order = sessionDoc.athleteOrder || Object.keys(sessionDoc.athletesMap || {});
     const roster = order.map((id) => sessionDoc.athletesMap?.[id]).filter(Boolean);
     if (!selectedAthId || !roster.some((r) => r.athleteId === selectedAthId)) selectedAthId = roster[0]?.athleteId || null;
     const curIdx = Math.max(0, roster.findIndex((r) => r.athleteId === selectedAthId));
     const curAth = roster[curIdx] || null;
+    if (curAth) {
+      curAth.politi = curAth.politi || createEmptyPolitiData();
+      curAth.politi.dq = curAth.politi.dq || { agility: false, longjump: false, pullups: false, bench: false, run2400: false };
+    }
     const curEx = POLITI_EXERCISES.find((e) => e.id === localStationId) || POLITI_EXERCISES[0];
-    const evalRes = curAth ? evaluatePolitiSession({ politi: curAth.politi }, curAth.sex, { politiConfig: sessionDoc.politiConfig }) : null;
-    const benchSpec = (sessionDoc.politiConfig?.bench || DEFAULT_POLITI_CONFIG.bench)[normalizeSex(curAth?.sex)];
+    const effCfg = getEffectivePolitiConfig({ politiConfig: sessionDoc.politiConfig });
+    const evalRes = curAth ? evaluatePolitiSession({ politi: curAth.politi }, curAth.sex, { politiConfig: effCfg }) : null;
+    const benchSpec = effCfg.bench[normalizeSex(curAth?.sex)];
 
     const descText = curEx.id === "pullups"
       ? (curAth?.sex === "Kvinde" ? curEx.descriptionKvinde : curEx.descriptionMand)
       : curEx.description;
+
+    const isCurDq = Boolean(curAth?.politi?.dq?.[curEx.id]);
 
     root.innerHTML = `
       <div class="ipad-unified-bar mb-10" style="background:#0b1c36;">
@@ -537,14 +700,14 @@ export async function initIpadHelperMode() {
           <div class="ipad-ath-list-head"><span>Deltagere (${roster.length})</span><span>Status</span></div>
           <div class="ipad-ath-list-scroll">
             ${roster.map((r) => {
-              const ev = evaluatePolitiSession({ politi: r.politi }, r.sex, { politiConfig: sessionDoc.politiConfig });
+              const ev = evaluatePolitiSession({ politi: r.politi }, r.sex, { politiConfig: effCfg });
               let valTxt = "–";
               if (curEx.id === "warmup") valTxt = r.politi?.warmupStatus === "passed" ? "🟢 Bestået" : r.politi?.warmupStatus === "failed" ? "🔴 Dumpet" : "–";
-              else if (curEx.id === "agility") valTxt = ev.agility.grade !== null ? `${ev.agility.bestSec}s (${formatGrade(ev.agility.grade)})` : "–";
-              else if (curEx.id === "longjump") valTxt = ev.longjump.grade !== null ? `${ev.longjump.bestRawCm}cm (${formatGrade(ev.longjump.grade)})` : "–";
-              else if (curEx.id === "pullups") valTxt = ev.pullups.grade !== null ? `${ev.pullups.reps} (${formatGrade(ev.pullups.grade)})` : "–";
-              else if (curEx.id === "bench") valTxt = ev.bench.grade !== null ? `${ev.bench.bestAttempt.kg}×${ev.bench.bestAttempt.reps} (${formatGrade(ev.bench.grade)})` : "–";
-              else if (curEx.id === "run2400") valTxt = ev.run2400.grade !== null ? `${ev.run2400.formatted} (${formatGrade(ev.run2400.grade)})` : "–";
+              else if (curEx.id === "agility") valTxt = ev.agility.isDq ? "DQ (-3)" : (ev.agility.grade !== null ? `${ev.agility.bestSec}s (${formatGrade(ev.agility.grade)})` : "–");
+              else if (curEx.id === "longjump") valTxt = ev.longjump.isDq ? "DQ (-3)" : (ev.longjump.grade !== null ? `${ev.longjump.roundedCm}cm (${formatGrade(ev.longjump.grade)})` : "–");
+              else if (curEx.id === "pullups") valTxt = ev.pullups.isDq ? "DQ (-3)" : (ev.pullups.grade !== null ? `${ev.pullups.reps} (${formatGrade(ev.pullups.grade)})` : "–");
+              else if (curEx.id === "bench") valTxt = ev.bench.isDq ? "DQ (-3)" : (ev.bench.grade !== null ? `${ev.bench.bestAttempt.kg}×${ev.bench.bestAttempt.reps} (${formatGrade(ev.bench.grade)})` : "–");
+              else if (curEx.id === "run2400") valTxt = ev.run2400.isDq ? "DQ (-3)" : (ev.run2400.grade !== null ? `${ev.run2400.formatted} (${formatGrade(ev.run2400.grade)})` : "–");
               return `
                 <button type="button" class="ipad-ath-btn ${r.athleteId === selectedAthId ? "active" : ""}" data-athpick="${esc(r.athleteId)}">
                   <span class="ipad-ath-name">${esc(r.name)} (${r.sex === "Kvinde" ? "K" : "M"})</span>
@@ -564,6 +727,11 @@ export async function initIpadHelperMode() {
                   <div class="help-text">${curEx.num}. ${esc(curEx.name)} · ${esc(curEx.trialsHint)}</div>
                 </div>
                 <div class="btn-group">
+                  ${curEx.id !== "warmup" ? `
+                    <button type="button" id="ipToggleDqBtn" class="btn btn-sm ${isCurDq ? "btn-danger" : "btn-secondary"}" style="font-weight:800;" title="Markér som Diskvalificeret / Udgået (karakter -3)">
+                      ${isCurDq ? "🚫 DQ aktiv (-3)" : "🚫 DQ"}
+                    </button>
+                  ` : ""}
                   <button type="button" id="ipPrevBtn" class="btn btn-secondary btn-sm" ${curIdx === 0 ? "disabled" : ""}>← Forrige</button>
                   <button type="button" id="ipNextBtn" class="btn btn-primary btn-sm" ${curIdx >= roster.length - 1 ? "disabled" : ""}>Næste →</button>
                 </div>
@@ -576,7 +744,7 @@ export async function initIpadHelperMode() {
                   <button type="button" id="ipToggleGuideBtn" class="btn ${showGuideDrawer ? "btn-primary" : "btn-secondary"} btn-xs">🎬 ${showGuideDrawer ? "Skjul guide & video" : "Guide, Tabel & Video"}</button>
                 </div>
               </div>
-              ${showGuideDrawer ? `<div style="padding:10px 14px 0;">${renderExerciseGuideHtml(curEx.id, curAth.sex, { politiConfig: sessionDoc.politiConfig })}</div>` : ""}
+              ${showGuideDrawer ? `<div style="padding:10px 14px 0;">${renderExerciseGuideHtml(curEx.id, curAth.sex, { politiConfig: effCfg })}</div>` : ""}
               <div class="card-body">
                 ${curEx.id === "warmup" ? `
                   <div class="politi-warmup-toggle-group">
@@ -594,8 +762,8 @@ export async function initIpadHelperMode() {
                     `).join("")}
                   </div>
                   <div class="flex-between">
-                    <span class="politi-grade-badge politi-grade-hero ${gradeCssClass(evalRes.agility.grade)}">Karakter: ${formatGrade(evalRes.agility.grade)}</span>
-                    ${evalRes.agility.nextHint ? `<span class="politi-next-hint">${esc(evalRes.agility.nextHint)}</span>` : ""}
+                    <span class="politi-grade-badge politi-grade-hero ${gradeCssClass(evalRes.agility.grade)}">Karakter: ${formatGrade(evalRes.agility.grade)}${evalRes.agility.isDq ? " (DQ)" : ""}</span>
+                    ${evalRes.agility.nextHint ? `<span class="politi-next-hint ${evalRes.agility.isMax ? "is-max" : evalRes.agility.passed === false ? "is-need-pass" : ""}">${esc(evalRes.agility.nextHint)}</span>` : ""}
                   </div>
                 ` : curEx.id === "longjump" ? `
                   <div class="politi-attempt-row mb-12">
@@ -606,48 +774,57 @@ export async function initIpadHelperMode() {
                       </div>
                     `).join("")}
                   </div>
-                  <div class="help-text mb-8">Rå længde: <strong class="mono">${evalRes.longjump.bestRawCm ?? "–"} cm</strong> → Vurderes som (5 cm nedr.): <strong class="mono">${evalRes.longjump.roundedCm ?? "–"} cm</strong></div>
+                  <div class="help-text mb-8">Rå længde: <strong class="mono">${evalRes.longjump.bestRawCm ?? "–"} cm</strong> → Tællende (5 cm nedr.): <strong class="mono">${evalRes.longjump.roundedCm ?? "–"} cm</strong></div>
                   <div class="flex-between">
-                    <span class="politi-grade-badge politi-grade-hero ${gradeCssClass(evalRes.longjump.grade)}">Karakter: ${formatGrade(evalRes.longjump.grade)}</span>
+                    <span class="politi-grade-badge politi-grade-hero ${gradeCssClass(evalRes.longjump.grade)}">Karakter: ${formatGrade(evalRes.longjump.grade)}${evalRes.longjump.isDq ? " (DQ)" : ""}</span>
                     ${evalRes.longjump.nextHint ? `<span class="politi-next-hint ${evalRes.longjump.isMax ? "is-max" : evalRes.longjump.passed === false ? "is-need-pass" : ""}">${esc(evalRes.longjump.nextHint)}</span>` : ""}
                   </div>
                 ` : curEx.id === "pullups" ? `
                   <div class="form-field mb-12">
                     <label>Godkendte gentagelser (${curAth.sex === "Kvinde" ? "Bodyrows" : "Pullups"})</label>
-                    <input type="number" step="1" min="0" inputmode="numeric" id="ipPullInp" class="ipad-input" value="${esc(curAth.politi?.pullupsReps ?? "")}" placeholder="antal" />
+                    <div class="ipad-stepper-row">
+                      <button type="button" id="ipPullMinusBtn" class="btn btn-secondary ipad-step-btn" aria-label="Træk 1 fra">−</button>
+                      <input type="number" step="1" min="0" inputmode="numeric" id="ipPullInp" class="ipad-input mono" style="text-align:center;font-weight:900;font-size:20px;" value="${esc(curAth.politi?.pullupsReps ?? "")}" placeholder="antal" />
+                      <button type="button" id="ipPullPlusBtn" class="btn btn-primary ipad-step-btn" aria-label="Læg 1 til">+</button>
+                    </div>
                   </div>
                   <div class="flex-between">
-                    <span class="politi-grade-badge politi-grade-hero ${gradeCssClass(evalRes.pullups.grade)}">Karakter: ${formatGrade(evalRes.pullups.grade)}</span>
-                    ${evalRes.pullups.nextHint ? `<span class="politi-next-hint">${esc(evalRes.pullups.nextHint)}</span>` : ""}
+                    <span class="politi-grade-badge politi-grade-hero ${gradeCssClass(evalRes.pullups.grade)}">Karakter: ${formatGrade(evalRes.pullups.grade)}${evalRes.pullups.isDq ? " (DQ)" : ""}</span>
+                    ${evalRes.pullups.nextHint ? `<span class="politi-next-hint ${evalRes.pullups.isMax ? "is-max" : evalRes.pullups.passed === false ? "is-need-pass" : ""}">${esc(evalRes.pullups.nextHint)}</span>` : ""}
                   </div>
                 ` : curEx.id === "bench" ? `
-                  <div style="display:flex;flex-direction:column;gap:8px;" class="mb-12">
+                  <div style="display:flex;flex-direction:column;gap:10px;" class="mb-12">
                     ${[0, 1].map((i) => {
                       const att = curAth.politi?.benchAttempts?.[i] || { kg: "", reps: "" };
+                      const weightOpts = getSelectableBenchWeights(benchSpec, [att.kg]);
                       return `
-                        <div class="politi-bench-attempt ${evalRes.bench.bestIdx === i ? "is-best-att" : ""}">
-                          <strong>Forsøg #${i + 1}</strong>
-                          <select class="ipad-input ip-bk-sel" data-idx="${i}">
+                        <div class="politi-bench-attempt ${evalRes.bench.bestIdx === i ? "is-best-att" : ""}" style="flex-wrap:wrap;">
+                          <strong style="min-width:74px;">Forsøg #${i + 1}</strong>
+                          <select class="ipad-input ip-bk-sel" data-idx="${i}" style="flex:1 1 130px;">
                             <option value="">Vægt (kg)</option>
-                            ${(benchSpec?.weights || []).map((w) => `<option value="${w}" ${Number(att.kg) === w ? "selected" : ""}>${w} kg</option>`).join("")}
+                            ${weightOpts.map((wo) => `<option value="${wo.kg}" ${Number(att.kg) === wo.kg ? "selected" : ""}>${esc(wo.label)}</option>`).join("")}
                           </select>
-                          <input type="number" step="1" min="0" max="12" inputmode="numeric" class="ipad-input ip-br-inp" data-idx="${i}" value="${esc(att.reps ?? "")}" placeholder="Reps (0–12)" />
+                          <div class="ipad-stepper-row is-compact" style="flex:1 1 165px;">
+                            <button type="button" class="btn btn-secondary ipad-step-btn is-sm ip-br-step" data-idx="${i}" data-delta="-1">−</button>
+                            <input type="number" step="1" min="0" max="12" inputmode="numeric" class="ipad-input ip-br-inp mono" style="text-align:center;font-weight:800;" data-idx="${i}" value="${esc(att.reps ?? "")}" placeholder="Reps (0–12)" />
+                            <button type="button" class="btn btn-primary ipad-step-btn is-sm ip-br-step" data-idx="${i}" data-delta="1">+</button>
+                          </div>
                         </div>
                       `;
                     }).join("")}
                   </div>
                   <div class="flex-between">
-                    <span class="politi-grade-badge politi-grade-hero ${gradeCssClass(evalRes.bench.grade)}">Bedste karakter: ${formatGrade(evalRes.bench.grade)}</span>
-                    ${evalRes.bench.nextHint ? `<span class="politi-next-hint">${esc(evalRes.bench.nextHint)}</span>` : ""}
+                    <span class="politi-grade-badge politi-grade-hero ${gradeCssClass(evalRes.bench.grade)}">Bedste karakter: ${formatGrade(evalRes.bench.grade)}${evalRes.bench.isDq ? " (DQ)" : ""}</span>
+                    ${evalRes.bench.nextHint ? `<span class="politi-next-hint ${evalRes.bench.isMax ? "is-max" : evalRes.bench.passed === false ? "is-need-pass" : ""}">${esc(evalRes.bench.nextHint)}</span>` : ""}
                   </div>
                 ` : `
                   <div class="form-field mb-12">
                     <label>2400 m sluttid (mm:ss)</label>
-                    <input type="text" id="ipRunInp" class="ipad-input" value="${esc(curAth.politi?.run2400Str ?? "")}" placeholder="f.eks. 10:45" />
+                    <input type="text" id="ipRunInp" class="ipad-input mono" value="${esc(curAth.politi?.run2400Str ?? "")}" placeholder="f.eks. 10:45" />
                   </div>
                   <div class="flex-between">
-                    <span class="politi-grade-badge politi-grade-hero ${gradeCssClass(evalRes.run2400.grade)}">Karakter: ${formatGrade(evalRes.run2400.grade)}</span>
-                    ${evalRes.run2400.nextHint ? `<span class="politi-next-hint">${esc(evalRes.run2400.nextHint)}</span>` : ""}
+                    <span class="politi-grade-badge politi-grade-hero ${gradeCssClass(evalRes.run2400.grade)}">Karakter: ${formatGrade(evalRes.run2400.grade)}${evalRes.run2400.isDq ? " (DQ)" : ""}</span>
+                    ${evalRes.run2400.nextHint ? `<span class="politi-next-hint ${evalRes.run2400.isMax ? "is-max" : evalRes.run2400.passed === false ? "is-need-pass" : ""}">${esc(evalRes.run2400.nextHint)}</span>` : ""}
                   </div>
                 `}
               </div>
@@ -683,9 +860,11 @@ export async function initIpadHelperMode() {
         renderIpadUi();
       };
     }
+
     root.querySelectorAll("[data-athpick]").forEach((b) => { b.onclick = () => { selectedAthId = b.dataset.athpick; renderIpadUi(); }; });
     const togGuideBtn = root.querySelector("#ipToggleGuideBtn");
     if (togGuideBtn) togGuideBtn.onclick = () => { showGuideDrawer = !showGuideDrawer; renderIpadUi(); };
+
     const undoBtn = root.querySelector("#ipadUndoBtn");
     if (undoBtn) {
       undoBtn.onclick = () => {
@@ -696,36 +875,77 @@ export async function initIpadHelperMode() {
         }
       };
     }
+
+    const aid = curAth?.athleteId;
+
+    const dqBtn = root.querySelector("#ipToggleDqBtn");
+    if (dqBtn && curAth && curEx.id !== "warmup") {
+      dqBtn.onclick = () => {
+        curAth.politi.dq = curAth.politi.dq || {};
+        const prevDq = Boolean(curAth.politi.dq[curEx.id]);
+        const nextDq = !prevDq;
+        const exId = curEx.id;
+        const tAth = curAth;
+        pushUndo(`DQ ${curEx.shortName} (${tAth.name})`, () => {
+          tAth.politi.dq[exId] = prevDq;
+          queuePatch(`athletesMap.${tAth.athleteId}.politi.dq.${exId}`, prevDq, tAth.athleteId, exId);
+        });
+        curAth.politi.dq[exId] = nextDq;
+        queuePatch(`athletesMap.${aid}.politi.dq.${exId}`, nextDq, aid, exId);
+        renderIpadUi();
+      };
+    }
+
     const agSwBtn = root.querySelector("#ipOpenAgSwBtn");
     if (agSwBtn && curAth) {
       agSwBtn.onclick = () => openAgilityStopwatchModal({
         athleteName: curAth.name,
         sex: curAth.sex,
-        labSettings: { politiConfig: sessionDoc.politiConfig },
+        labSettings: { politiConfig: effCfg },
         existingTrials: curAth.politi?.agilityTrials || ["", ""],
         onSaveTrial: (idx, sec) => {
           curAth.politi.agilityTrials = curAth.politi.agilityTrials || ["", ""];
           const prevArr = [...curAth.politi.agilityTrials];
+          const prevDq = Boolean(curAth.politi.dq?.agility);
           const targetAth = curAth;
           pushUndo(`8-talsløb #${idx + 1} (${targetAth.name})`, () => {
             targetAth.politi.agilityTrials = [...prevArr];
-            queuePatch(`athletesMap.${targetAth.athleteId}.politi.agilityTrials`, targetAth.politi.agilityTrials);
+            targetAth.politi.dq.agility = prevDq;
+            queuePatch(`athletesMap.${targetAth.athleteId}.politi.agilityTrials`, targetAth.politi.agilityTrials, targetAth.athleteId, "agility");
+            queuePatch(`athletesMap.${targetAth.athleteId}.politi.dq.agility`, prevDq, targetAth.athleteId, "agility");
           });
           curAth.politi.agilityTrials[idx] = sec;
-          queuePatch(`athletesMap.${curAth.athleteId}.politi.agilityTrials`, curAth.politi.agilityTrials);
+          if (curAth.politi.dq?.agility) {
+            curAth.politi.dq.agility = false;
+            queuePatch(`athletesMap.${curAth.athleteId}.politi.dq.agility`, false, curAth.athleteId, "agility");
+          }
+          queuePatch(`athletesMap.${curAth.athleteId}.politi.agilityTrials`, curAth.politi.agilityTrials, curAth.athleteId, "agility");
+          renderIpadUi();
+        },
+        onMarkDq: () => {
+          const prevDq = Boolean(curAth.politi.dq?.agility);
+          const targetAth = curAth;
+          pushUndo(`8-talsløb DQ (${targetAth.name})`, () => {
+            targetAth.politi.dq.agility = prevDq;
+            queuePatch(`athletesMap.${targetAth.athleteId}.politi.dq.agility`, prevDq, targetAth.athleteId, "agility");
+          });
+          curAth.politi.dq = curAth.politi.dq || {};
+          curAth.politi.dq.agility = true;
+          queuePatch(`athletesMap.${curAth.athleteId}.politi.dq.agility`, true, curAth.athleteId, "agility");
           renderIpadUi();
         }
       });
     }
+
     const heatBtn = root.querySelector("#ipOpenHeatBtn");
     if (heatBtn) {
       heatBtn.onclick = () => openRun2400HeatModal({
         roster: roster.map((r) => ({ id: r.athleteId, name: r.name, sex: r.sex, existingSec: r.politi?.run2400Sec })),
-        labSettings: { politiConfig: sessionDoc.politiConfig },
+        labSettings: { politiConfig: effCfg },
         onCommitResults: (results) => {
           const prevSnap = results.map((res) => {
             const t = sessionDoc.athletesMap?.[res.id];
-            return { id: res.id, prevSec: t?.politi?.run2400Sec ?? null, prevStr: t?.politi?.run2400Str ?? "" };
+            return { id: res.id, prevSec: t?.politi?.run2400Sec ?? null, prevStr: t?.politi?.run2400Str ?? "", prevDq: Boolean(t?.politi?.dq?.run2400) };
           });
           pushUndo(`2400 m Heat (${results.length} løbere)`, () => {
             for (const p of prevSnap) {
@@ -733,27 +953,34 @@ export async function initIpadHelperMode() {
               if (!t) continue;
               t.politi.run2400Sec = p.prevSec;
               t.politi.run2400Str = p.prevStr;
-              queuePatch(`athletesMap.${p.id}.politi.run2400Sec`, p.prevSec);
-              queuePatch(`athletesMap.${p.id}.politi.run2400Str`, p.prevStr);
+              t.politi.dq = t.politi.dq || {};
+              t.politi.dq.run2400 = p.prevDq;
+              queuePatch(`athletesMap.${p.id}.politi.run2400Sec`, p.prevSec, p.id, "run2400");
+              queuePatch(`athletesMap.${p.id}.politi.run2400Str`, p.prevStr, p.id, "run2400");
+              queuePatch(`athletesMap.${p.id}.politi.dq.run2400`, p.prevDq, p.id, "run2400");
             }
           });
           for (const res of results) {
             const target = sessionDoc.athletesMap?.[res.id];
             if (!target) continue;
-            target.politi = target.politi || {};
+            target.politi = target.politi || createEmptyPolitiData();
             target.politi.run2400Sec = res.sec;
             target.politi.run2400Str = res.str;
-            queuePatch(`athletesMap.${res.id}.politi.run2400Sec`, res.sec);
-            queuePatch(`athletesMap.${res.id}.politi.run2400Str`, res.str);
+            if (target.politi.dq?.run2400) {
+              target.politi.dq.run2400 = false;
+              queuePatch(`athletesMap.${res.id}.politi.dq.run2400`, false, res.id, "run2400");
+            }
+            queuePatch(`athletesMap.${res.id}.politi.run2400Sec`, res.sec, res.id, "run2400");
+            queuePatch(`athletesMap.${res.id}.politi.run2400Str`, res.str, res.id, "run2400");
           }
           renderIpadUi();
         }
       });
     }
+
     const pb = root.querySelector("#ipPrevBtn"); if (pb) pb.onclick = () => { selectedAthId = roster[Math.max(0, curIdx - 1)]?.athleteId; renderIpadUi(); };
     const nb = root.querySelector("#ipNextBtn"); if (nb) nb.onclick = () => { selectedAthId = roster[Math.min(roster.length - 1, curIdx + 1)]?.athleteId; renderIpadUi(); };
 
-    const aid = curAth?.athleteId;
     root.querySelectorAll("[data-wset]").forEach((b) => {
       b.onclick = () => {
         const prev = curAth.politi.warmupStatus || "";
@@ -761,13 +988,14 @@ export async function initIpadHelperMode() {
         const tAth = curAth;
         pushUndo(`Opvarmning (${tAth.name})`, () => {
           tAth.politi.warmupStatus = prev;
-          queuePatch(`athletesMap.${tAth.athleteId}.politi.warmupStatus`, prev);
+          queuePatch(`athletesMap.${tAth.athleteId}.politi.warmupStatus`, prev, tAth.athleteId, "warmup");
         });
         curAth.politi.warmupStatus = b.dataset.wset;
-        queuePatch(`athletesMap.${aid}.politi.warmupStatus`, curAth.politi.warmupStatus);
+        queuePatch(`athletesMap.${aid}.politi.warmupStatus`, curAth.politi.warmupStatus, aid, "warmup");
         renderIpadUi();
       };
     });
+
     root.querySelectorAll(".ip-ag-inp").forEach((inp) => {
       inp.onchange = () => {
         const i = Number(inp.dataset.idx);
@@ -779,13 +1007,14 @@ export async function initIpadHelperMode() {
         const tAth = curAth;
         pushUndo(`8-talsløb #${i + 1} (${tAth.name})`, () => {
           tAth.politi.agilityTrials = [...prevArr];
-          queuePatch(`athletesMap.${tAth.athleteId}.politi.agilityTrials`, tAth.politi.agilityTrials);
+          queuePatch(`athletesMap.${tAth.athleteId}.politi.agilityTrials`, tAth.politi.agilityTrials, tAth.athleteId, "agility");
         });
         curAth.politi.agilityTrials[i] = nextVal;
-        queuePatch(`athletesMap.${aid}.politi.agilityTrials`, curAth.politi.agilityTrials);
+        queuePatch(`athletesMap.${aid}.politi.agilityTrials`, curAth.politi.agilityTrials, aid, "agility");
         renderIpadUi();
       };
     });
+
     root.querySelectorAll(".ip-lj-inp").forEach((inp) => {
       inp.onchange = () => {
         const i = Number(inp.dataset.idx);
@@ -797,13 +1026,14 @@ export async function initIpadHelperMode() {
         const tAth = curAth;
         pushUndo(`Længdespring #${i + 1} (${tAth.name})`, () => {
           tAth.politi.longjumpTrials = [...prevArr];
-          queuePatch(`athletesMap.${tAth.athleteId}.politi.longjumpTrials`, tAth.politi.longjumpTrials);
+          queuePatch(`athletesMap.${tAth.athleteId}.politi.longjumpTrials`, tAth.politi.longjumpTrials, tAth.athleteId, "longjump");
         });
         curAth.politi.longjumpTrials[i] = nextVal;
-        queuePatch(`athletesMap.${aid}.politi.longjumpTrials`, curAth.politi.longjumpTrials);
+        queuePatch(`athletesMap.${aid}.politi.longjumpTrials`, curAth.politi.longjumpTrials, aid, "longjump");
         renderIpadUi();
       };
     });
+
     const pullInp = root.querySelector("#ipPullInp");
     if (pullInp) {
       pullInp.onchange = () => {
@@ -813,13 +1043,31 @@ export async function initIpadHelperMode() {
         const tAth = curAth;
         pushUndo(`Kropshævninger (${tAth.name})`, () => {
           tAth.politi.pullupsReps = prevVal;
-          queuePatch(`athletesMap.${tAth.athleteId}.politi.pullupsReps`, prevVal);
+          queuePatch(`athletesMap.${tAth.athleteId}.politi.pullupsReps`, prevVal, tAth.athleteId, "pullups");
         });
         curAth.politi.pullupsReps = nextVal;
-        queuePatch(`athletesMap.${aid}.politi.pullupsReps`, curAth.politi.pullupsReps);
+        queuePatch(`athletesMap.${aid}.politi.pullupsReps`, curAth.politi.pullupsReps, aid, "pullups");
         renderIpadUi();
       };
     }
+
+    const stepPull = (delta) => {
+      if (!curAth) return;
+      const prevVal = curAth.politi.pullupsReps;
+      const base = (prevVal === "" || prevVal === null || prevVal === undefined) ? 0 : Number(prevVal);
+      const nextVal = Math.max(0, Math.round(base + delta));
+      const tAth = curAth;
+      pushUndo(`Kropshævninger (${tAth.name})`, () => {
+        tAth.politi.pullupsReps = prevVal;
+        queuePatch(`athletesMap.${tAth.athleteId}.politi.pullupsReps`, prevVal, tAth.athleteId, "pullups");
+      });
+      curAth.politi.pullupsReps = nextVal;
+      queuePatch(`athletesMap.${aid}.politi.pullupsReps`, nextVal, aid, "pullups");
+      renderIpadUi();
+    };
+    const pMin = root.querySelector("#ipPullMinusBtn"); if (pMin) pMin.onclick = () => stepPull(-1);
+    const pPls = root.querySelector("#ipPullPlusBtn"); if (pPls) pPls.onclick = () => stepPull(1);
+
     root.querySelectorAll(".ip-bk-sel, .ip-br-inp").forEach((el) => {
       el.onchange = () => {
         const i = Number(el.dataset.idx);
@@ -832,14 +1080,36 @@ export async function initIpadHelperMode() {
         const tAth = curAth;
         pushUndo(`Bænkpres #${i + 1} (${tAth.name})`, () => {
           tAth.politi.benchAttempts = JSON.parse(JSON.stringify(prevSnap));
-          queuePatch(`athletesMap.${tAth.athleteId}.politi.benchAttempts`, tAth.politi.benchAttempts);
+          queuePatch(`athletesMap.${tAth.athleteId}.politi.benchAttempts`, tAth.politi.benchAttempts, tAth.athleteId, "bench");
         });
         if (isKg) curAth.politi.benchAttempts[i].kg = nextVal;
         else curAth.politi.benchAttempts[i].reps = nextVal;
-        queuePatch(`athletesMap.${aid}.politi.benchAttempts`, curAth.politi.benchAttempts);
+        queuePatch(`athletesMap.${aid}.politi.benchAttempts`, curAth.politi.benchAttempts, aid, "bench");
         renderIpadUi();
       };
     });
+
+    root.querySelectorAll(".ip-br-step").forEach((btn) => {
+      btn.onclick = () => {
+        if (!curAth) return;
+        const i = Number(btn.dataset.idx);
+        const delta = Number(btn.dataset.delta) || 0;
+        curAth.politi.benchAttempts = curAth.politi.benchAttempts || [{ kg: "", reps: "" }, { kg: "", reps: "" }];
+        const prevSnap = JSON.parse(JSON.stringify(curAth.politi.benchAttempts));
+        const curReps = curAth.politi.benchAttempts[i].reps;
+        const base = (curReps === "" || curReps === null || curReps === undefined) ? (delta > 0 ? 7 : 0) : Number(curReps);
+        const nextReps = Math.min(12, Math.max(0, Math.round(base + delta)));
+        const tAth = curAth;
+        pushUndo(`Bænkpres #${i + 1} (${tAth.name})`, () => {
+          tAth.politi.benchAttempts = JSON.parse(JSON.stringify(prevSnap));
+          queuePatch(`athletesMap.${tAth.athleteId}.politi.benchAttempts`, tAth.politi.benchAttempts, tAth.athleteId, "bench");
+        });
+        curAth.politi.benchAttempts[i].reps = nextReps;
+        queuePatch(`athletesMap.${aid}.politi.benchAttempts`, curAth.politi.benchAttempts, aid, "bench");
+        renderIpadUi();
+      };
+    });
+
     const runInp = root.querySelector("#ipRunInp");
     if (runInp) {
       runInp.onchange = () => {
@@ -852,13 +1122,13 @@ export async function initIpadHelperMode() {
         pushUndo(`2400 m løb (${tAth.name})`, () => {
           tAth.politi.run2400Sec = prevSec;
           tAth.politi.run2400Str = prevStr;
-          queuePatch(`athletesMap.${tAth.athleteId}.politi.run2400Sec`, prevSec);
-          queuePatch(`athletesMap.${tAth.athleteId}.politi.run2400Str`, prevStr);
+          queuePatch(`athletesMap.${tAth.athleteId}.politi.run2400Sec`, prevSec, tAth.athleteId, "run2400");
+          queuePatch(`athletesMap.${tAth.athleteId}.politi.run2400Str`, prevStr, tAth.athleteId, "run2400");
         });
         curAth.politi.run2400Sec = sec;
         curAth.politi.run2400Str = nextStr;
-        queuePatch(`athletesMap.${aid}.politi.run2400Sec`, curAth.politi.run2400Sec);
-        queuePatch(`athletesMap.${aid}.politi.run2400Str`, curAth.politi.run2400Str);
+        queuePatch(`athletesMap.${aid}.politi.run2400Sec`, curAth.politi.run2400Sec, aid, "run2400");
+        queuePatch(`athletesMap.${aid}.politi.run2400Str`, curAth.politi.run2400Str, aid, "run2400");
         renderIpadUi();
       };
     }

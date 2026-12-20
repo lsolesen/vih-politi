@@ -2,24 +2,29 @@
 import {
   POLITI_EXERCISES,
   getEffectivePolitiConfig,
+  getSelectableBenchWeights,
   evaluatePolitiSession,
   formatGrade,
   gradeCssClass,
   parseMmSsToSeconds,
   formatSecondsToMmSs,
-  normalizeSex
-} from "../politi-grading.js?v=15";
+  normalizeSex,
+  renderGradeWithRawHtml,
+  formatCompactExerciseRaw
+} from "../politi-grading.js?v=21";
 import {
   createNewTestSession,
   recomputeTestSessionMetrics,
   upsertPlannedRoundOnTeam,
   removePlannedRoundFromTeam,
   normalizeNestedTagPath,
+  stampPolitiField,
   uid
-} from "../storage.js?v=15";
-import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=15";
-import { openBatchFeedbackModal } from "./overview-report-view.js?v=15";
-import { renderExerciseGuideHtml, openAgilityStopwatchModal, openRun2400HeatModal } from "../politi-timers.js?v=15";
+} from "../storage.js?v=21";
+import { pushLocalExerciseToLiveSessions } from "../ipad-helper.js?v=21";
+import { captureCurrentFocusBeforeRender, restorePendingFocus } from "../focus-guard.js?v=21";
+import { openBatchFeedbackModal } from "./overview-report-view.js?v=21";
+import { renderExerciseGuideHtml, openAgilityStopwatchModal, openRun2400HeatModal } from "../politi-timers.js?v=21";
 
 let selectedTeamId = "";
 let selectedRoundKey = "";
@@ -127,7 +132,7 @@ export function renderTestsHubView({
           </div>
           <div class="form-field" style="flex:0.8 1 140px;">
             <label>Dato</label>
-            <input id="nrDateInp" type="date" class="text-input" value="${new Date().toISOString().slice(0, 10)}" />
+            <input id="nrDateInp" type="date" min="1990-01-01" max="2099-12-31" class="text-input" value="${new Date().toISOString().slice(0, 10)}" />
           </div>
           <div class="btn-group">
             <button type="button" id="nrCancelBtn" class="btn btn-ghost btn-sm">Annuller</button>
@@ -187,7 +192,7 @@ export function renderTestsHubView({
                   ` : activeStationId === "agility" ? `
                     <th>Stopur</th><th>Forsøg #1 (s)</th><th>Forsøg #2 (s)</th><th>Bedst</th><th>Karakter</th>
                   ` : activeStationId === "longjump" ? `
-                    <th>#1 (cm)</th><th>#2 (cm)</th><th>#3 (cm)</th><th>Rå → 5cm</th><th>Karakter</th>
+                    <th>#1 (cm)</th><th>#2 (cm)</th><th>#3 (cm)</th><th>Tællende</th><th>Karakter</th>
                   ` : activeStationId === "pullups" ? `
                     <th>Øvelse</th><th>Godkendte reps</th><th>Karakter</th>
                   ` : activeStationId === "bench" ? `
@@ -206,62 +211,89 @@ export function renderTestsHubView({
                   const p = t?.politi || {};
                   const bSpec = cfg.bench[sex];
 
+                  let stationCellsHtml = "";
+                  if (activeStationId === "all") {
+                    const agR = formatCompactExerciseRaw(ev, "agility");
+                    const ljR = formatCompactExerciseRaw(ev, "longjump");
+                    const puR = formatCompactExerciseRaw(ev, "pullups");
+                    const bnR = formatCompactExerciseRaw(ev, "bench");
+                    const rnR = formatCompactExerciseRaw(ev, "run2400");
+                    stationCellsHtml = `
+                      <td>${ev.warmupStatus === "passed" ? "🟢" : ev.warmupStatus === "failed" ? "🔴" : "–"}</td>
+                      <td>${renderGradeWithRawHtml(ev.agility.grade, agR.raw, agR.tip)}</td>
+                      <td>${renderGradeWithRawHtml(ev.longjump.grade, ljR.raw, ljR.tip)}</td>
+                      <td>${renderGradeWithRawHtml(ev.pullups.grade, puR.raw, puR.tip)}</td>
+                      <td>${renderGradeWithRawHtml(ev.bench.grade, bnR.raw, bnR.tip)}</td>
+                      <td>${renderGradeWithRawHtml(ev.run2400.grade, rnR.raw, rnR.tip)}</td>
+                      <td class="mono"><strong>${ev.gradeSum ?? "–"}</strong></td>
+                      <td><strong>${ev.overallStatus === "passed" ? "🟢 BESTÅET" : ev.overallStatus === "failed" ? "🔴 IKKE BESTÅET" : "⏳"}</strong></td>
+                    `;
+                  } else if (activeStationId === "warmup") {
+                    stationCellsHtml = `
+                      <td>
+                        <div class="btn-group">
+                          <button type="button" class="btn btn-xs ${p.warmupStatus === "passed" ? "btn-primary" : "btn-secondary"} fl-w-btn" data-aid="${esc(ath.id)}" data-val="passed">🟢 Bestået</button>
+                          <button type="button" class="btn btn-xs ${p.warmupStatus === "failed" ? "btn-danger" : "btn-secondary"} fl-w-btn" data-aid="${esc(ath.id)}" data-val="failed">🔴 Ikke bestået</button>
+                        </div>
+                      </td>
+                    `;
+                  } else if (activeStationId === "agility") {
+                    stationCellsHtml = `
+                      <td><button type="button" class="btn btn-primary btn-xs fl-ag-sw-btn" data-aid="${esc(ath.id)}" style="background:#0f2b5c;">⏱️ Tag tid</button></td>
+                      <td><input type="number" step="0.01" class="floor-num-inp fl-ag-inp" data-aid="${esc(ath.id)}" data-idx="0" value="${esc(p.agilityTrials?.[0] ?? "")}" placeholder="sek" /></td>
+                      <td><input type="number" step="0.01" class="floor-num-inp fl-ag-inp" data-aid="${esc(ath.id)}" data-idx="1" value="${esc(p.agilityTrials?.[1] ?? "")}" placeholder="sek" /></td>
+                      <td class="mono">${ev.agility.isDq ? `<strong style="color:#b91c1c;">DQ</strong>` : (ev.agility.bestSec !== null ? `${ev.agility.bestSec.toFixed(2).replace(".", ",")} s` : "–")}</td>
+                      <td><div style="display:flex;align-items:center;gap:5px;"><span class="politi-grade-badge ${gradeCssClass(ev.agility.grade)}">${formatGrade(ev.agility.grade)}</span><button type="button" class="politi-dq-pill ${p.dq?.agility ? "is-active" : ""} fl-dq-btn" data-aid="${esc(ath.id)}" data-ex="agility">DQ</button></div></td>
+                    `;
+                  } else if (activeStationId === "longjump") {
+                    const ljInputs = [0, 1, 2].map((i) => `<td><input type="number" step="1" class="floor-num-inp fl-lj-inp" data-aid="${esc(ath.id)}" data-idx="${i}" value="${esc(p.longjumpTrials?.[i] ?? "")}" placeholder="cm" /></td>`).join("");
+                    stationCellsHtml = `
+                      ${ljInputs}
+                      <td class="mono">${ev.longjump.isDq ? `<strong style="color:#b91c1c;">DQ</strong>` : (ev.longjump.roundedCm !== null ? `<strong>${ev.longjump.roundedCm} cm</strong>` : "–")}</td>
+                      <td><div style="display:flex;align-items:center;gap:5px;"><span class="politi-grade-badge ${gradeCssClass(ev.longjump.grade)}">${formatGrade(ev.longjump.grade)}</span><button type="button" class="politi-dq-pill ${p.dq?.longjump ? "is-active" : ""} fl-dq-btn" data-aid="${esc(ath.id)}" data-ex="longjump">DQ</button></div></td>
+                    `;
+                  } else if (activeStationId === "pullups") {
+                    stationCellsHtml = `
+                      <td class="help-text">${sex === "Kvinde" ? "Bodyrows" : "Pullups"}</td>
+                      <td><input type="number" step="1" min="0" class="floor-num-inp fl-pull-inp" data-aid="${esc(ath.id)}" value="${esc(p.pullupsReps ?? "")}" placeholder="reps" /></td>
+                      <td><div style="display:flex;align-items:center;gap:5px;"><span class="politi-grade-badge ${gradeCssClass(ev.pullups.grade)}">${formatGrade(ev.pullups.grade)}</span><button type="button" class="politi-dq-pill ${p.dq?.pullups ? "is-active" : ""} fl-dq-btn" data-aid="${esc(ath.id)}" data-ex="pullups">DQ</button></div></td>
+                    `;
+                  } else if (activeStationId === "bench") {
+                    const bInputs = [0, 1].map((i) => {
+                      const att = p.benchAttempts?.[i] || { kg: "", reps: "" };
+                      const weightOpts = getSelectableBenchWeights(bSpec, [att.kg]);
+                      const opts = weightOpts.map((wo) => `<option value="${wo.kg}" ${Number(att.kg) === wo.kg ? "selected" : ""}>${wo.kg}${wo.isTraining ? "*" : ""}</option>`).join("");
+                      return `
+                        <td>
+                          <div style="display:flex;gap:4px;">
+                            <select class="compact-input fl-bk-sel" style="width:76px;" data-aid="${esc(ath.id)}" data-idx="${i}">
+                              <option value="">kg</option>
+                              ${opts}
+                            </select>
+                            <input type="number" step="1" min="0" max="12" class="floor-num-inp fl-br-inp" style="width:62px;" data-aid="${esc(ath.id)}" data-idx="${i}" value="${esc(att.reps ?? "")}" placeholder="reps" />
+                          </div>
+                        </td>
+                      `;
+                    }).join("");
+                    stationCellsHtml = `
+                      ${bInputs}
+                      <td><div style="display:flex;align-items:center;gap:5px;"><span class="politi-grade-badge ${gradeCssClass(ev.bench.grade)}">${formatGrade(ev.bench.grade)}</span><button type="button" class="politi-dq-pill ${p.dq?.bench ? "is-active" : ""} fl-dq-btn" data-aid="${esc(ath.id)}" data-ex="bench">DQ</button></div></td>
+                    `;
+                  } else {
+                    stationCellsHtml = `
+                      <td><input type="text" class="floor-num-inp fl-run-inp" style="width:100px;" data-aid="${esc(ath.id)}" value="${esc(p.run2400Str ?? "")}" placeholder="10:45" /></td>
+                      <td><div style="display:flex;align-items:center;gap:5px;"><span class="politi-grade-badge ${gradeCssClass(ev.run2400.grade)}">${formatGrade(ev.run2400.grade)}</span><button type="button" class="politi-dq-pill ${p.dq?.run2400 ? "is-active" : ""} fl-dq-btn" data-aid="${esc(ath.id)}" data-ex="run2400">DQ</button></div></td>
+                      <td class="help-text">${esc(ev.run2400.nextHint || "–")}</td>
+                    `;
+                  }
+
                   return `
                     <tr class="${ev.overallPassed ? "is-completed-row" : ""}">
                       <td>
                         <button type="button" class="user-name-link jump-ath-btn" data-aid="${esc(ath.id)}" data-tid="${esc(t?.id || "")}">${esc(ath.profile.name)}</button>
                         <span class="help-text">(${sex === "Kvinde" ? "K" : "M"})</span>
                       </td>
-                      ${activeStationId === "all" ? `
-                        <td>${ev.warmupStatus === "passed" ? "🟢" : ev.warmupStatus === "failed" ? "🔴" : "–"}</td>
-                        <td><span class="politi-grade-badge ${gradeCssClass(ev.agility.grade)}">${formatGrade(ev.agility.grade)}</span></td>
-                        <td><span class="politi-grade-badge ${gradeCssClass(ev.longjump.grade)}">${formatGrade(ev.longjump.grade)}</span></td>
-                        <td><span class="politi-grade-badge ${gradeCssClass(ev.pullups.grade)}">${formatGrade(ev.pullups.grade)}</span></td>
-                        <td><span class="politi-grade-badge ${gradeCssClass(ev.bench.grade)}">${formatGrade(ev.bench.grade)}</span></td>
-                        <td><span class="politi-grade-badge ${gradeCssClass(ev.run2400.grade)}">${formatGrade(ev.run2400.grade)}</span></td>
-                        <td class="mono"><strong>${ev.gradeSum ?? "–"}</strong></td>
-                        <td><strong>${ev.overallStatus === "passed" ? "🟢 BESTÅET" : ev.overallStatus === "failed" ? "🔴 IKKE BESTÅET" : "⏳"}</strong></td>
-                      ` : activeStationId === "warmup" ? `
-                        <td>
-                          <div class="btn-group">
-                            <button type="button" class="btn btn-xs ${p.warmupStatus === "passed" ? "btn-primary" : "btn-secondary"} fl-w-btn" data-aid="${esc(ath.id)}" data-val="passed">🟢 Bestået</button>
-                            <button type="button" class="btn btn-xs ${p.warmupStatus === "failed" ? "btn-danger" : "btn-secondary"} fl-w-btn" data-aid="${esc(ath.id)}" data-val="failed">🔴 Ikke bestået</button>
-                          </div>
-                        </td>
-                      ` : activeStationId === "agility" ? `
-                        <td><button type="button" class="btn btn-primary btn-xs fl-ag-sw-btn" data-aid="${esc(ath.id)}" style="background:#0f2b5c;">⏱️ Tag tid</button></td><td><input type="number" step="0.01" class="floor-num-inp fl-ag-inp" data-aid="${esc(ath.id)}" data-idx="0" value="${esc(p.agilityTrials?.[0] ?? "")}" placeholder="sek" /></td>
-                        <td><input type="number" step="0.01" class="floor-num-inp fl-ag-inp" data-aid="${esc(ath.id)}" data-idx="1" value="${esc(p.agilityTrials?.[1] ?? "")}" placeholder="sek" /></td>
-                        <td class="mono">${ev.agility.bestSec !== null ? `${ev.agility.bestSec.toFixed(2).replace(".", ",")} s` : "–"}</td>
-                        <td><span class="politi-grade-badge ${gradeCssClass(ev.agility.grade)}">${formatGrade(ev.agility.grade)}</span></td>
-                      ` : activeStationId === "longjump" ? `
-                        ${[0, 1, 2].map((i) => `<td><input type="number" step="1" class="floor-num-inp fl-lj-inp" data-aid="${esc(ath.id)}" data-idx="${i}" value="${esc(p.longjumpTrials?.[i] ?? "")}" placeholder="cm" /></td>`).join("")}
-                        <td class="mono">${ev.longjump.bestRawCm !== null ? `${ev.longjump.bestRawCm} → <strong>${ev.longjump.roundedCm}</strong>` : "–"}</td>
-                        <td><span class="politi-grade-badge ${gradeCssClass(ev.longjump.grade)}">${formatGrade(ev.longjump.grade)}</span></td>
-                      ` : activeStationId === "pullups" ? `
-                        <td class="help-text">${sex === "Kvinde" ? "Bodyrows" : "Pullups"}</td>
-                        <td><input type="number" step="1" min="0" class="floor-num-inp fl-pull-inp" data-aid="${esc(ath.id)}" value="${esc(p.pullupsReps ?? "")}" placeholder="reps" /></td>
-                        <td><span class="politi-grade-badge ${gradeCssClass(ev.pullups.grade)}">${formatGrade(ev.pullups.grade)}</span></td>
-                      ` : activeStationId === "bench" ? `
-                        ${[0, 1].map((i) => {
-                          const att = p.benchAttempts?.[i] || { kg: "", reps: "" };
-                          return `
-                            <td>
-                              <div style="display:flex;gap:4px;">
-                                <select class="compact-input fl-bk-sel" style="width:72px;" data-aid="${esc(ath.id)}" data-idx="${i}">
-                                  <option value="">kg</option>
-                                  ${(bSpec?.weights || []).map((w) => `<option value="${w}" ${Number(att.kg) === w ? "selected" : ""}>${w}</option>`).join("")}
-                                </select>
-                                <input type="number" step="1" min="0" max="12" class="floor-num-inp fl-br-inp" style="width:62px;" data-aid="${esc(ath.id)}" data-idx="${i}" value="${esc(att.reps ?? "")}" placeholder="reps" />
-                              </div>
-                            </td>
-                          `;
-                        }).join("")}
-                        <td><span class="politi-grade-badge ${gradeCssClass(ev.bench.grade)}">${formatGrade(ev.bench.grade)}</span></td>
-                      ` : `
-                        <td><input type="text" class="floor-num-inp fl-run-inp" style="width:100px;" data-aid="${esc(ath.id)}" value="${esc(p.run2400Str ?? "")}" placeholder="10:45" /></td>
-                        <td><span class="politi-grade-badge ${gradeCssClass(ev.run2400.grade)}">${formatGrade(ev.run2400.grade)}</span></td>
-                        <td class="help-text">${esc(ev.run2400.nextHint || "–")}</td>
-                      `}
+                      ${stationCellsHtml}
                       <td>
                         <div class="btn-group">
                           <button type="button" class="btn btn-secondary btn-xs jump-ath-btn" data-aid="${esc(ath.id)}" data-tid="${esc(t?.id || "")}">🛡️ Prøve</button>
@@ -357,9 +389,21 @@ export function renderTestsHubView({
   container.querySelectorAll(".jump-ath-btn").forEach((b) => { b.onclick = () => onSelectAthleteTest && onSelectAthleteTest(b.dataset.aid, b.dataset.tid || null, "data"); });
   container.querySelectorAll(".jump-ark-btn").forEach((b) => { b.onclick = () => onSelectAthleteTest && onSelectAthleteTest(b.dataset.aid, b.dataset.tid || null, "overview"); });
 
-  const mutateAth = (ath, t) => {
-    t.updatedAt = Date.now();
-    ath.updatedAt = Date.now();
+  const mutateAth = (ath, t, exKey = "") => {
+    const now = Date.now();
+    if (exKey) {
+      stampPolitiField(t, exKey, now);
+      pushLocalExerciseToLiveSessions({
+        athleteId: ath.id,
+        testId: t.id,
+        roundLabel: t.roundLabel || t.name,
+        exKey,
+        politi: t.politi,
+        ts: now
+      });
+    }
+    t.updatedAt = now;
+    ath.updatedAt = now;
     recomputeTestSessionMetrics(t, ath.profile.sex, state.labSettings);
     onMutate({ athlete: ath, rerender: true });
   };
@@ -413,7 +457,7 @@ export function renderTestsHubView({
       const ath = teamMembers.find((a) => a.id === b.dataset.aid); if (!ath) return;
       const t = ensureRoundOnAth(ath);
       t.politi.warmupStatus = b.dataset.val;
-      mutateAth(ath, t);
+      mutateAth(ath, t, "warmup");
     };
   });
   container.querySelectorAll(".fl-ag-inp").forEach((inp) => {
@@ -421,7 +465,7 @@ export function renderTestsHubView({
       const ath = teamMembers.find((a) => a.id === inp.dataset.aid); if (!ath) return;
       const t = ensureRoundOnAth(ath);
       t.politi.agilityTrials[Number(inp.dataset.idx)] = inp.value === "" ? "" : Number(inp.value.replace(",", "."));
-      mutateAth(ath, t);
+      mutateAth(ath, t, "agility");
     };
   });
   container.querySelectorAll(".fl-lj-inp").forEach((inp) => {
@@ -429,7 +473,7 @@ export function renderTestsHubView({
       const ath = teamMembers.find((a) => a.id === inp.dataset.aid); if (!ath) return;
       const t = ensureRoundOnAth(ath);
       t.politi.longjumpTrials[Number(inp.dataset.idx)] = inp.value === "" ? "" : Math.round(Number(inp.value.replace(",", ".")));
-      mutateAth(ath, t);
+      mutateAth(ath, t, "longjump");
     };
   });
   container.querySelectorAll(".fl-pull-inp").forEach((inp) => {
@@ -437,7 +481,7 @@ export function renderTestsHubView({
       const ath = teamMembers.find((a) => a.id === inp.dataset.aid); if (!ath) return;
       const t = ensureRoundOnAth(ath);
       t.politi.pullupsReps = inp.value === "" ? "" : Math.max(0, Math.round(Number(inp.value)));
-      mutateAth(ath, t);
+      mutateAth(ath, t, "pullups");
     };
   });
   container.querySelectorAll(".fl-bk-sel, .fl-br-inp").forEach((el) => {
@@ -447,7 +491,7 @@ export function renderTestsHubView({
       const i = Number(el.dataset.idx);
       if (el.classList.contains("fl-bk-sel")) t.politi.benchAttempts[i].kg = el.value === "" ? "" : Number(el.value);
       else t.politi.benchAttempts[i].reps = el.value === "" ? "" : Math.min(12, Math.max(0, Math.round(Number(el.value))));
-      mutateAth(ath, t);
+      mutateAth(ath, t, "bench");
     };
   });
   container.querySelectorAll(".fl-run-inp").forEach((inp) => {
@@ -457,7 +501,18 @@ export function renderTestsHubView({
       const sec = parseMmSsToSeconds(inp.value);
       t.politi.run2400Sec = sec;
       t.politi.run2400Str = sec !== null ? formatSecondsToMmSs(sec) : inp.value.trim();
-      mutateAth(ath, t);
+      mutateAth(ath, t, "run2400");
+    };
+  });
+
+  container.querySelectorAll(".fl-dq-btn").forEach((btn) => {
+    btn.onclick = () => {
+      const ath = teamMembers.find((a) => a.id === btn.dataset.aid); if (!ath) return;
+      const t = ensureRoundOnAth(ath);
+      const exKey = btn.dataset.ex;
+      t.politi.dq = t.politi.dq || {};
+      t.politi.dq[exKey] = !t.politi.dq[exKey];
+      mutateAth(ath, t, exKey);
     };
   });
 
